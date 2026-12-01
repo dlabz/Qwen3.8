@@ -1,7 +1,7 @@
 name: Qwen Bivector Streamer & GitHub Pages Deploy
 
 on:
-  workflow_dispatch: # Omogućava ručno pokretanje iz GitHub interfejsa
+  workflow_dispatch:
   push:
     branches:
       - main
@@ -13,22 +13,23 @@ permissions:
 
 concurrency:
   group: "pages"
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
-  # 1. FAZA: Strimovanje šardova i konverzija u .swan bivektore
+  # Optional: convert / stream shards (does not block Pages)
   convert-bivectors:
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
-      - name: Checkout repozitorijuma
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Podešavanje Deno okruženja
+      - name: Setup Deno
         uses: denoland/setup-deno@v1
         with:
           deno-version: v1.x
 
-      - name: Keširanje već obrađenih šardova (Checkpointing)
+      - name: Cache processed shards
         uses: actions/cache@v3
         with:
           path: |
@@ -38,41 +39,33 @@ jobs:
           restore-keys: |
             swan-shards-
 
-      - name: Pokretanje stream_all_shards.js
+      - name: Run stream_all_shards.js (if present)
         run: |
-          deno run --no-config -A stream_all_shards.js
+          if [ -f stream_all_shards.js ]; then
+            deno run --no-config -A stream_all_shards.js || echo "stream script failed (non-blocking)"
+          else
+            echo "stream_all_shards.js not found — skip"
+          fi
 
-      - name: Upload .swan bivektorskih artefakata
-        uses: actions/upload-artifact@v4
-        with:
-          name: swan-bivectors
-          path: |
-            *.swan
-            qwen_full_tokenizer_generator.html
-            index.html
-
-  # 2. FAZA: Automatska publikacija na GitHub Pages
+  # Always deploy full repo so index.html + phase-3.2/ + .swan are live
   deploy-pages:
-    needs: convert-bivectors
     runs-on: ubuntu-latest
+    needs: []
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Download generisanih bivektora i HTML-a
-        uses: actions/download-artifact@v4
-        with:
-          name: swan-bivectors
-          path: ./dist
+      - name: Checkout full repository
+        uses: actions/checkout@v4
 
-      - name: Podešavanje GitHub Pages
-        uses: actions/configure-pages@v4
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
 
-      - name: Upload Pages Artefakta
+      - name: Upload Pages artifact (entire repo)
         uses: actions/upload-pages-artifact@v3
         with:
-          path: ./dist
+          path: '.'
 
-      - name: Objavljivanje na GitHub Pages
+      - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
