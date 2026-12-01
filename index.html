@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SWAN Phase 3.2 — WebGPU Bivector Engine + .swan Loader</title>
+    <style>
+        :root {
+            --bg: #0a0e17; --panel: #131b2e; --cyan: #00f0ff; --purple: #7000ff;
+            --green: #00ff66; --warn: #ffb700; --text: #e2e8f0; --muted: #94a3b8; --border: #233252;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+        body { background: var(--bg); color: var(--text); padding: 20px; line-height: 1.5; }
+        .container { max-width: 1120px; margin: 0 auto; }
+        header {
+            background: linear-gradient(135deg, #18233c, #0d1424);
+            border: 1px solid var(--border); border-radius: 12px; padding: 22px 28px; margin-bottom: 18px;
+        }
+        h1 { color: var(--cyan); font-size: 1.55rem; margin-bottom: 6px; }
+        .sub { color: var(--muted); font-size: 0.92rem; }
+        .grid { display: grid; grid-template-columns: 1fr 340px; gap: 16px; }
+        @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+        .card {
+            background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+            padding: 16px; margin-bottom: 14px;
+        }
+        .card-title {
+            color: var(--cyan); font-weight: 600; font-size: 1.02rem; margin-bottom: 10px;
+            border-bottom: 1px solid var(--border); padding-bottom: 7px;
+        }
+        .btn {
+            padding: 10px 16px; border: none; border-radius: 8px; font-weight: 700;
+            cursor: pointer; transition: 0.15s; font-size: 0.9rem;
+        }
+        .btn-primary { background: linear-gradient(135deg, var(--purple), #9900ff); color: #fff; }
+        .btn-success { background: linear-gradient(135deg, #00b348, var(--green)); color: #000; }
+        .btn-secondary { background: #1e293b; color: #fff; }
+        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+        .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; align-items: end; }
+        label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 3px; }
+        select, input[type="number"] {
+            background: #0a0e17; border: 1px solid var(--border); color: #fff;
+            padding: 7px 10px; border-radius: 6px; font-size: 0.88rem;
+        }
+        .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .metric {
+            background: #0a0e17; border: 1px solid var(--border); border-radius: 8px;
+            padding: 10px; text-align: center;
+        }
+        .metric-val { font-size: 1.15rem; font-weight: 800; color: var(--cyan); }
+        .metric-lbl { font-size: 0.7rem; color: var(--muted); }
+        .log {
+            background: #05080f; border: 1px solid var(--border); border-radius: 8px;
+            padding: 10px; font-family: 'Cascadia Code', 'Fira Code', monospace;
+            font-size: 0.75rem; color: #00ffcc; height: 320px; overflow-y: auto; white-space: pre-wrap;
+        }
+        .status {
+            display: inline-block; padding: 3px 10px; border-radius: 20px;
+            font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+        }
+        .status-idle { background: #334155; color: #cbd5e1; }
+        .status-ready { background: var(--green); color: #000; }
+        .status-run { background: var(--warn); color: #000; }
+        .status-err { background: #ef4444; color: #fff; }
+        canvas { width: 100%; height: 120px; background: #05080f; border-radius: 8px; border: 1px solid var(--border); margin-top: 8px; }
+        .note { font-size: 0.8rem; color: var(--muted); margin-top: 8px; line-height: 1.4; }
+        .swan-list { font-size: 0.78rem; color: var(--muted); max-height: 90px; overflow-y: auto; }
+        .swan-list li { margin: 2px 0; }
+        .ok { color: var(--green); }
+        .err { color: #f87171; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <h1>🌀 SWAN Phase 3.2 — WebGPU Bivector Engine
+            <span id="statusBadge" class="status status-idle">Čekanje</span>
+        </h1>
+        <p class="sub">5120-D · 64 disjunktne ravni · Real .swan loader · GitHub Pages deploy</p>
+    </header>
+
+    <div class="grid">
+        <main>
+            <div class="card">
+                <div class="card-title">⚙️ Kontrola</div>
+                <div class="row">
+                    <div>
+                        <label>Režim</label>
+                        <select id="modeSelect">
+                            <option value="continuous">Continuous Spin(d)</option>
+                            <option value="bitflip">Bit-Flip (90° steps)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label>Prolaza</label>
+                        <input type="number" id="numPasses" value="8" min="1" max="60" style="width:70px">
+                    </div>
+                </div>
+                <div class="row">
+                    <button class="btn btn-primary" id="btnInit" onclick="initEngine()">1. Init WebGPU</button>
+                    <button class="btn btn-secondary" id="btnSwan" onclick="loadSwanFiles()" disabled>2. Učitaj .swan</button>
+                    <button class="btn btn-success" id="btnRun" onclick="runBenchmark()" disabled>3. Benchmark</button>
+                    <button class="btn btn-secondary" onclick="resetDemo()">Reset</button>
+                </div>
+                <p class="note">
+                    .swan fajlovi se učitavaju iz <code>./phase-3.2/</code> (isti origin na Pages).
+                    Parser prati SWAN.ksy (header_len + JSON catalog + f32 payload).
+                </p>
+            </div>
+
+            <div class="card">
+                <div class="card-title">📦 .swan status</div>
+                <ul class="swan-list" id="swanList">
+                    <li>Još nije učitano.</li>
+                </ul>
+            </div>
+
+            <div class="card">
+                <div class="card-title">📊 Metrike</div>
+                <div class="metrics">
+                    <div class="metric"><div class="metric-val" id="mNormBefore">—</div><div class="metric-lbl">Norma PRE</div></div>
+                    <div class="metric"><div class="metric-val" id="mNormAfter">—</div><div class="metric-lbl">Norma POSLE</div></div>
+                    <div class="metric"><div class="metric-val" id="mDelta">—</div><div class="metric-lbl">|Δ norm|</div></div>
+                    <div class="metric"><div class="metric-val" id="mTime">—</div><div class="metric-lbl">ms / prolaz</div></div>
+                    <div class="metric"><div class="metric-val" id="mTotal">—</div><div class="metric-lbl">Ukupno ms</div></div>
+                    <div class="metric"><div class="metric-val" id="mTps">—</div><div class="metric-lbl">Prolaza / s</div></div>
+                </div>
+                <canvas id="normCanvas"></canvas>
+            </div>
+        </main>
+
+        <aside>
+            <div class="card">
+                <div class="card-title">📜 Log</div>
+                <div class="log" id="logBox">[Sistem] Spreman.\n</div>
+            </div>
+        </aside>
+    </div>
+</div>
+
+<script type="module">
+import {
+    WebGPUBivectorEngine,
+    generateDisjointPlanes,
+    randomUnitState,
+    computeNorm
+} from './phase-3.2/webgpu_bivector_engine.js';
+
+const DIM = 5120;
+const NUM_PLANES = 64;
+const SWAN_BASE = './phase-3.2/';
+
+const SWAN_FILES = [
+    { name: 'embed_tokens.swan', path: 'embed_tokens.swan' },
+    { name: 'layer_layers.0.,0.swan', path: 'layer_layers.0.%2C0.swan' },
+    { name: 'layer_layers.32.,32.swan', path: 'layer_layers.32.%2C32.swan' },
+];
+
+let engine = null;
+let planesPacked = null;
+let currentState = null;
+let swanData = {};
+
+function log(msg) {
+    const box = document.getElementById('logBox');
+    const t = new Date().toLocaleTimeString();
+    box.textContent += `[${t}] ${msg}\n`;
+    box.scrollTop = box.scrollHeight;
+}
+
+function setStatus(text, cls) {
+    const b = document.getElementById('statusBadge');
+    b.textContent = text;
+    b.className = `status ${cls}`;
+}
+
+function parseSwan(arrayBuffer, fileName) {
+    const view = new DataView(arrayBuffer);
+    const size = arrayBuffer.byteLength;
+    if (size < 1) throw new Error('prazan fajl');
+
+    const headerLen = view.getUint8(0);
+    let catalog = null;
+    let payloadOffset = 0;
+
+    if (headerLen > 0 && headerLen < size - 8) {
+        try {
+            const jsonBytes = new Uint8Array(arrayBuffer, 1, headerLen);
+            const jsonText = new TextDecoder().decode(jsonBytes);
+            catalog = JSON.parse(jsonText);
+            payloadOffset = 1 + headerLen;
+        } catch (e) {
+            payloadOffset = 0;
+            catalog = { _parseNote: 'header not valid JSON, treating as raw f32', error: e.message };
+        }
+    } else {
+        payloadOffset = 0;
+        catalog = { _parseNote: 'raw Float32 payload (no catalog)' };
+    }
+
+    const rem = (size - payloadOffset) % 4;
+    const floatBytes = size - payloadOffset - rem;
+    const floats = new Float32Array(arrayBuffer, payloadOffset, floatBytes / 4);
+
+    return {
+        fileName,
+        catalog,
+        floats,
+        byteLength: size,
+        floatCount: floats.length,
+        payloadOffset,
+        headerLen
+    };
+}
+
+window.initEngine = async function () {
+    const btn = document.getElementById('btnInit');
+    btn.disabled = true;
+    setStatus('Init…', 'status-run');
+    log('Inicijalizujem WebGPU…');
+
+    try {
+        const shaderResp = await fetch('./phase-3.2/bivector_engine.wgsl');
+        if (!shaderResp.ok) throw new Error(`WGSL fetch failed: ${shaderResp.status}`);
+        const shaderSource = await shaderResp.text();
+
+        engine = new WebGPUBivectorEngine(DIM, NUM_PLANES);
+        await engine.init(shaderSource);
+
+        const { planes, packed } = generateDisjointPlanes(DIM, NUM_PLANES, 42);
+        planesPacked = packed;
+
+        const used = new Set();
+        let ok = true;
+        for (const p of planes) {
+            if (used.has(p.i) || used.has(p.j) || p.i === p.j) { ok = false; break; }
+            used.add(p.i); used.add(p.j);
+        }
+        log(ok ? '✅ 64 disjunktne ravni OK' : '❌ preklapanje ravni');
+
+        currentState = randomUnitState(DIM, 7);
+        document.getElementById('mNormBefore').textContent = computeNorm(currentState).toFixed(8);
+        log(`Početna norma: ${computeNorm(currentState).toFixed(10)}`);
+
+        setStatus('Spremno', 'status-ready');
+        document.getElementById('btnSwan').disabled = false;
+        document.getElementById('btnRun').disabled = false;
+        log('WebGPU engine spreman. Možeš učitati .swan ili odmah pokrenuti benchmark.');
+    } catch (e) {
+        log(`❌ ${e.message}`);
+        setStatus('Greška', 'status-err');
+        btn.disabled = false;
+    }
+};
+
+window.loadSwanFiles = async function () {
+    document.getElementById('btnSwan').disabled = true;
+    setStatus('Učitavam .swan…', 'status-run');
+    const list = document.getElementById('swanList');
+    list.innerHTML = '';
+    swanData = {};
+
+    for (const f of SWAN_FILES) {
+        const url = SWAN_BASE + f.path;
+        log(`⬇️ ${f.name} …`);
+        try {
+            const resp = await fetch(url);
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const buf = await resp.arrayBuffer();
+            const parsed = parseSwan(buf, f.name);
+            swanData[f.name] = parsed;
+
+            const mb = (parsed.byteLength / (1024 * 1024)).toFixed(2);
+            const catHint = parsed.catalog && !parsed.catalog._parseNote
+                ? `catalog keys: ${Object.keys(parsed.catalog).slice(0, 6).join(', ')}`
+                : (parsed.catalog?._parseNote || 'raw');
+
+            list.innerHTML += `<li class="ok">✅ <b>${f.name}</b> — ${mb} MB · ${parsed.floatCount.toLocaleString()} f32 · ${catHint}</li>`;
+            log(`✅ ${f.name}: ${mb} MB, ${parsed.floatCount} floats, header=${parsed.headerLen}`);
+        } catch (e) {
+            list.innerHTML += `<li class="err">❌ ${f.name}: ${e.message}</li>`;
+            log(`❌ ${f.name}: ${e.message}`);
+        }
+    }
+
+    const first = Object.values(swanData).find(s => s.floats && s.floats.length > 100);
+    if (first && currentState) {
+        const n = Math.min(128, first.floats.length);
+        for (let i = 0; i < n; i++) {
+            currentState[i % DIM] = first.floats[i];
+        }
+        const norm = computeNorm(currentState);
+        if (norm > 1e-8) {
+            for (let i = 0; i < DIM; i++) currentState[i] /= norm;
+        }
+        document.getElementById('mNormBefore').textContent = computeNorm(currentState).toFixed(8);
+        log(`State seed-ovan sa ${n} koeficijenata iz ${first.fileName} (pa re-normalizovan).`);
+    }
+
+    setStatus('Spremno', 'status-ready');
+    document.getElementById('btnSwan').disabled = false;
+};
+
+window.runBenchmark = async function () {
+    if (!engine || !planesPacked) return;
+
+    const useBitFlip = document.getElementById('modeSelect').value === 'bitflip';
+    const numPasses = Math.max(1, Math.min(60, parseInt(document.getElementById('numPasses').value, 10) || 8));
+
+    document.getElementById('btnRun').disabled = true;
+    setStatus('Benchmark…', 'status-run');
+    log(`Pokrećem ${numPasses} prolaza · ${useBitFlip ? 'BIT-FLIP' : 'CONTINUOUS'}`);
+
+    let state = currentState.slice();
+    const t0 = performance.now();
+    await engine.executePass(state, planesPacked, useBitFlip, false);
+
+    for (let p = 0; p < numPasses; p++) {
+        const doRead = p === numPasses - 1;
+        const out = await engine.executePass(state, planesPacked, useBitFlip, doRead);
+        if (out) state = out;
+    }
+
+    const totalMs = performance.now() - t0;
+    const perPass = totalMs / numPasses;
+    const normAfter = computeNorm(state);
+    const normBefore = parseFloat(document.getElementById('mNormBefore').textContent);
+    const delta = Math.abs(normAfter - normBefore);
+
+    document.getElementById('mNormAfter').textContent = normAfter.toFixed(8);
+    document.getElementById('mDelta').textContent = delta.toExponential(2);
+    document.getElementById('mTime').textContent = perPass.toFixed(3);
+    document.getElementById('mTotal').textContent = totalMs.toFixed(1);
+    document.getElementById('mTps').textContent = (1000 / perPass).toFixed(1);
+
+    log(`Δnorm = ${delta.toExponential(3)} · ${perPass.toFixed(3)} ms/prolaz`);
+    drawNormTrail(normBefore, normAfter);
+    setStatus('Spremno', 'status-ready');
+    document.getElementById('btnRun').disabled = false;
+    currentState = state;
+};
+
+window.resetDemo = function () {
+    engine?.destroy();
+    engine = null; planesPacked = null; currentState = null; swanData = {};
+    document.getElementById('btnInit').disabled = false;
+    document.getElementById('btnSwan').disabled = true;
+    document.getElementById('btnRun').disabled = true;
+    setStatus('Reset', 'status-idle');
+    document.getElementById('swanList').innerHTML = '<li>Još nije učitano.</li>';
+    ['mNormBefore','mNormAfter','mDelta','mTime','mTotal','mTps'].forEach(id => {
+        document.getElementById(id).textContent = '—';
+    });
+    log('Reset.');
+};
+
+function drawNormTrail(n0, n1) {
+    const canvas = document.getElementById('normCanvas');
+    const ctx = canvas.getContext('2d');
+    const dpr = devicePixelRatio || 1;
+    canvas.width = canvas.clientWidth * dpr;
+    canvas.height = canvas.clientHeight * dpr;
+    ctx.scale(dpr, dpr);
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    ctx.fillStyle = '#05080f';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#1e293b';
+    ctx.beginPath(); ctx.moveTo(0, h/2); ctx.lineTo(w, h/2); ctx.stroke();
+    ctx.fillStyle = '#00f0ff'; ctx.font = '11px monospace';
+    ctx.fillText('norma ≈ 1.0', 8, 14);
+    ctx.strokeStyle = '#7000ff'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, h/2);
+    ctx.lineTo(w, h/2 - (n1 - 1) * 6000);
+    ctx.stroke();
+    ctx.fillStyle = '#00ff66';
+    ctx.beginPath();
+    ctx.arc(w - 5, h/2 - (n1 - 1) * 6000, 4, 0, Math.PI*2);
+    ctx.fill();
+}
+
+log('Root index.html učitan (GitHub Pages entry).');
+log('Putanje: ./phase-3.2/{wgsl,js,.swan}');
+log('1) Init WebGPU → 2) Učitaj .swan → 3) Benchmark');
+</script>
+</body>
+</html>
