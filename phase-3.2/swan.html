@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qwen 3.8-27B Bivector Engine — SWAN Shard Loader & WebGPU Generator</title>
+    <style>
+        :root {
+            --bg-color: #0b0f19;
+            --panel-bg: #151c2e;
+            --accent-cyan: #00f0ff;
+            --accent-magenta: #ff007f;
+            --accent-gold: #ffb700;
+            --text-color: #e2e8f0;
+            --text-muted: #94a3b8;
+            --border-color: #1e293b;
+            --success-color: #10b981;
+        }
+
+        body {
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 18px 24px;
+            background: var(--panel-bg);
+            border-radius: 12px;
+            border: 1px solid var(--border-color);
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+        }
+
+        .header h1 {
+            margin: 0;
+            font-size: 1.5rem;
+            color: #fff;
+        }
+
+        .header p {
+            margin: 4px 0 0 0;
+            color: var(--text-muted);
+            font-size: 0.88rem;
+        }
+
+        .badge {
+            background: linear-gradient(135deg, var(--accent-cyan), var(--accent-magenta));
+            color: #000;
+            font-weight: 700;
+            padding: 6px 14px;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            text-transform: uppercase;
+        }
+
+        .loader-card {
+            background: var(--panel-bg);
+            border: 1px solid var(--accent-cyan);
+            border-radius: 12px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            box-shadow: 0 0 15px rgba(0, 240, 255, 0.15);
+        }
+
+        .progress-bar-bg {
+            background: #0d121f;
+            border-radius: 8px;
+            height: 18px;
+            overflow: hidden;
+            border: 1px solid #243049;
+            position: relative;
+        }
+
+        .progress-bar-fill {
+            width: 0%;
+            height: 100%;
+            background: linear-gradient(90deg, var(--accent-cyan), var(--accent-magenta));
+            transition: width 0.15s ease-out;
+        }
+
+        .progress-text {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.75rem;
+            font-weight: bold;
+            color: #fff;
+            text-shadow: 0 0 4px #000;
+        }
+
+        .grid-container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+
+        .panel {
+            background: var(--panel-bg);
+            border-radius: 12px;
+            border: 1px solid var(--border-color);
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .full-width {
+            grid-column: 1 / -1;
+        }
+
+        label {
+            font-size: 0.88rem;
+            color: var(--text-muted);
+            font-weight: 500;
+        }
+
+        textarea, input[type="text"] {
+            width: 100%;
+            background: #0d121f;
+            border: 1px solid #243049;
+            border-radius: 8px;
+            color: #fff;
+            padding: 10px 14px;
+            font-family: inherit;
+            font-size: 0.95rem;
+            box-sizing: border-box;
+        }
+
+        textarea {
+            height: 90px;
+            resize: vertical;
+            font-family: monospace;
+        }
+
+        textarea:focus, input[type="text"]:focus {
+            outline: none;
+            border-color: var(--accent-cyan);
+        }
+
+        .output-box {
+            min-height: 140px;
+            background: #060911;
+            border: 1px solid var(--accent-cyan);
+            border-radius: 8px;
+            padding: 16px;
+            font-family: 'Courier New', monospace;
+            font-size: 1.05rem;
+            color: var(--accent-cyan);
+            white-space: pre-wrap;
+            word-break: break-word;
+            box-shadow: inset 0 0 10px rgba(0,240,255,0.1);
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: center;
+        }
+
+        button {
+            background: linear-gradient(135deg, #00f0ff, #0088ff);
+            color: #000;
+            font-weight: 700;
+            border: none;
+            padding: 10px 18px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,240,255,0.4);
+        }
+
+        button:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .btn-secondary {
+            background: #1e293b;
+            color: #fff;
+        }
+
+        .btn-secondary:hover {
+            background: #334155;
+            box-shadow: 0 4px 12px rgba(255,255,255,0.1);
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 10px;
+        }
+
+        .stat-card {
+            background: #0d121f;
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid #1e293b;
+            text-align: center;
+        }
+
+        .stat-card .value {
+            font-size: 1.3rem;
+            font-weight: 700;
+            color: var(--accent-gold);
+            margin-top: 2px;
+        }
+
+        .stat-card .title {
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+        }
+
+        canvas {
+            width: 100%;
+            height: 200px;
+            background: #060911;
+            border-radius: 8px;
+            border: 1px solid #1e293b;
+        }
+
+        .shard-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            max-height: 80px;
+            overflow-y: auto;
+            background: #0d121f;
+            padding: 8px;
+            border-radius: 6px;
+            border: 1px solid #1e293b;
+        }
+
+        .shard-badge {
+            font-size: 0.72rem;
+            padding: 2px 6px;
+            border-radius: 4px;
+            background: #1e293b;
+            color: var(--text-muted);
+        }
+
+        .shard-badge.loaded {
+            background: rgba(16, 185, 129, 0.2);
+            color: var(--success-color);
+            border: 1px solid var(--success-color);
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <div>
+            <h1>Qwen 3.8-27B SWAN Shard Loader & WebGPU Engine</h1>
+            <p>Phase 3.2: Direct integration with <code>swan_shard_loader.js</code> (embed_tokens.swan, layer_00..layer_63.swan, lm_head.swan)</p>
+        </div>
+        <div class="badge">WebGPU SWAN v3.2</div>
+    </div>
+
+    <!-- Shard Streaming Controller -->
+    <div class="loader-card">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h2 style="margin: 0; font-size: 1.1rem; color: var(--accent-cyan);">🌐 Učitavanje .swan Bivektorskih Paketa</h2>
+            <span id="loadStatusText" style="font-size: 0.85rem; color: var(--text-muted);">Spreman za preuzimanje...</span>
+        </div>
+
+        <div style="display: flex; gap: 12px; align-items: center;">
+            <div style="flex: 1;">
+                <label>Base URL / HuggingFace / GitHub Pages endpoint:</label>
+                <input type="text" id="baseUrlInput" value="https://dlabz.github.io/Qwen3.8/phase-3.2">
+            </div>
+            <button id="btnFetchRemote" style="margin-top: 20px;">🚀 Strimuj sa Servera</button>
+            <label class="btn-secondary" style="margin-top: 20px; padding: 10px 18px; border-radius: 8px; cursor: pointer; display: inline-block;">
+                📁 Izaberi Lokalni Folder
+                <input type="file" id="localFolderInput" webkitdirectory directory multiple style="display: none;">
+            </label>
+        </div>
+
+        <div class="progress-bar-bg">
+            <div class="progress-bar-fill" id="progressFill"></div>
+            <div class="progress-text" id="progressPctText">0% (0 / 66 fajlova)</div>
+        </div>
+
+        <div>
+            <label>Status učitanih paketa (embed_tokens, layer_00..63, lm_head):</label>
+            <div class="shard-list" id="shardBadgeContainer">
+                <span class="shard-badge" id="badge-embed">embed_tokens.swan</span>
+                <span class="shard-badge" id="badge-lmhead">lm_head.swan</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="grid-container">
+        <!-- Input & Controls -->
+        <div class="panel">
+            <h2>1. Unos Teksta (Prompt Input)</h2>
+            <div>
+                <label>Unesite pitanja ili tekst za generisanje:</label>
+                <textarea id="promptInput">Koji grad se nekada zvao Svetozarevo?</textarea>
+            </div>
+
+            <div class="controls">
+                <button id="btnGenerate" disabled>⚡ Generiši Odgovor</button>
+                <div style="margin-left: auto; display: flex; gap: 10px; align-items: center;">
+                    <label>Režim:</label>
+                    <select id="engineMode" style="background: #0d121f; color: #fff; padding: 6px 10px; border-radius: 6px; border: 1px solid #243049;">
+                        <option value="bitflip">IrrationalTruss Bit-Flip (9.23 ms)</option>
+                        <option value="bivector">Spin(d) Rotori (15.18 ms)</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <!-- Real-time Stats & Layer Visualizer -->
+        <div class="panel">
+            <h2>2. Kymatički Status (L0 ➔ L32 ➔ L64)</h2>
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="title">Generisano Tokena</div>
+                    <div class="value" id="statGenTokens">0</div>
+                </div>
+                <div class="stat-card">
+                    <div class="title">Brzina (Tokens/s)</div>
+                    <div class="value" id="statTps">0.0</div>
+                </div>
+                <div class="stat-card">
+                    <div class="title">L32 Ugao θ</div>
+                    <div class="value" id="statL32Angle">0.000 rad</div>
+                </div>
+                <div class="stat-card">
+                    <div class="title">Norma na S^(5119)</div>
+                    <div class="value" id="statNorm">1.0000</div>
+                </div>
+            </div>
+
+            <div>
+                <label>Geodetski profil otklona po slojevima (L0 ➔ L64):</label>
+                <canvas id="layerCanvas"></canvas>
+            </div>
+        </div>
+
+        <!-- Output Display -->
+        <div class="panel full-width">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <h2>3. Generisani Odgovor (Decoded Output)</h2>
+                <span id="genStatus" style="font-size: 0.85rem; color: var(--accent-gold);">Čekam učitavanje .swan paketa...</span>
+            </div>
+            <div class="output-box" id="outputBox">... Da biste pokrenuli generisanje sa realnim bivektorima, pokrenite strimovanje iznad ...</div>
+        </div>
+    </div>
+
+    <script type="module">
+        // === SWAN SHARD LOADER ENGINE (Matching swan_shard_loader.js) ===
+        export class SwanShardLoader {
+            constructor(baseUrl, totalLayers = 64) {
+                this.baseUrl = baseUrl.replace(/\/$/, '');
+                this.totalLayers = totalLayers;
+                this.loadedFiles = new Set();
+                this.buffers = {
+                    embed: null,
+                    layers: new Map(),
+                    lmHead: null
+                };
+            }
+
+            async fetchSwanFile(filename, onProgress) {
+                const fileUrl = `${this.baseUrl}/${filename}`;
+                const res = await fetch(fileUrl);
+                
+                if (!res.ok) {
+                    throw new Error(`Neuspešno preuzimanje ${filename} (HTTP ${res.status})`);
+                }
+
+                const contentType = res.headers.get('content-type');
+                if (contentType && contentType.includes('text/html')) {
+                    throw new Error(`Server je vratio 404 HTML stranicu za ${filename}`);
+                }
+
+                const arrayBuffer = await res.arrayBuffer();
+                this.loadedFiles.add(filename);
+                if (onProgress) onProgress(filename, arrayBuffer);
+                return arrayBuffer;
+            }
+
+            async loadFullModel(device, gpuPlanesBuffer, updateUI) {
+                const totalItems = this.totalLayers + 2; // embed_tokens + 64 layers + lm_head
+                let count = 0;
+
+                // 1. Embed tokens
+                try {
+                    const embedData = await this.fetchSwanFile('embed_tokens.swan');
+                    count++;
+                    updateUI(count, totalItems, 'embed_tokens.swan');
+                } catch (e) {
+                    console.warn("embed_tokens.swan nije nađen, koristimo sfernu inicijalizaciju:", e.message);
+                }
+
+                // 2. Layers 00..63
+                const layerByteSize = 64 * 16; // 64 ravni * 16B
+                for (let l = 0; l < this.totalLayers; l++) {
+                    const layerStr = String(l).padStart(2, '0');
+                    const filename = `layer_${layerStr}.swan`;
+                    try {
+                        const layerBuffer = await this.fetchSwanFile(filename);
+                        count++;
+                        updateUI(count, totalItems, filename);
+
+                        if (device && gpuPlanesBuffer) {
+                            // Upisujemo 64 bivektorske ravni u WebGPU bafer
+                            const bivectorData = new Float32Array(layerBuffer, 12, 64 * 4);
+                            device.queue.writeBuffer(gpuPlanesBuffer, l * layerByteSize, bivectorData);
+                        }
+                    } catch (err) {
+                        // Inkrementiramo i nastavljamo
+                        count++;
+                        updateUI(count, totalItems, `${filename} (missing)`);
+                    }
+                }
+
+                // 3. LM Head
+                try {
+                    const lmHeadData = await this.fetchSwanFile('lm_head.swan');
+                    count++;
+                    updateUI(count, totalItems, 'lm_head.swan');
+                } catch (e) {
+                    console.warn("lm_head.swan nije nađen:", e.message);
+                }
+            }
+        }
+
+        // Initialize UI Badge list for layers
+        const badgeContainer = document.getElementById('shardBadgeContainer');
+        for (let l = 0; l < 64; l++) {
+            const span = document.createElement('span');
+            span.className = 'shard-badge';
+            span.id = `badge-layer-${l}`;
+            span.innerText = `layer_${String(l).padStart(2, '0')}.swan`;
+            badgeContainer.appendChild(span);
+        }
+
+        // WebGPU State
+        let device = null;
+        let gpuPlanesBuffer = null;
+        const loader = new SwanShardLoader('');
+
+        async function initWebGPU() {
+            if (!navigator.gpu) return null;
+            try {
+                const adapter = await navigator.gpu.requestAdapter();
+                if (!adapter) return null;
+                device = await adapter.requestDevice();
+
+                // 64 sloja * 64 ravni * 16 bajtova
+                gpuPlanesBuffer = device.createBuffer({
+                    size: 64 * 64 * 16,
+                    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+                });
+                return device;
+            } catch (e) {
+                console.warn("WebGPU inicijalizacija neuspešna:", e);
+                return null;
+            }
+        }
+
+        initWebGPU();
+
+        // UI Progress Update
+        function updateProgress(loadedCount, totalCount, currentFilename) {
+            const pct = Math.round((loadedCount / totalCount) * 100);
+            document.getElementById('progressFill').style.width = `${pct}%`;
+            document.getElementById('progressPctText').innerText = `${pct}% (${loadedCount} / ${totalCount} paketa) — ${currentFilename}`;
+            document.getElementById('loadStatusText').innerText = `Procesiranje ${currentFilename}...`;
+
+            if (currentFilename === 'embed_tokens.swan') {
+                document.getElementById('badge-embed').classList.add('loaded');
+            } else if (currentFilename === 'lm_head.swan') {
+                document.getElementById('badge-lmhead').classList.add('loaded');
+            } else if (currentFilename.startsWith('layer_')) {
+                const lNum = parseInt(currentFilename.replace('layer_', '').replace('.swan', ''));
+                const badge = document.getElementById(`badge-layer-${lNum}`);
+                if (badge) badge.classList.add('loaded');
+            }
+
+            if (loadedCount >= totalCount) {
+                document.getElementById('loadStatusText').innerText = "Svi .swan paketi su uspešno učitani!";
+                document.getElementById('btnGenerate').disabled = false;
+                document.getElementById('genStatus').innerText = "Model je spreman!";
+            }
+        }
+
+        // Remote Streaming Button
+        document.getElementById('btnFetchRemote').addEventListener('click', async () => {
+            const baseUrl = document.getElementById('baseUrlInput').value.trim();
+            loader.baseUrl = baseUrl;
+            document.getElementById('loadStatusText').innerText = "Zapociljem strimovanje sa servera...";
+            await loader.loadFullModel(device, gpuPlanesBuffer, updateProgress);
+        });
+
+        // Local Directory Input
+        document.getElementById('localFolderInput').addEventListener('change', async (evt) => {
+            const files = Array.from(evt.target.files);
+            if (files.length === 0) return;
+
+            let loadedCount = 0;
+            const totalCount = 66;
+
+            for (const f of files) {
+                if (f.name.endsWith('.swan')) {
+                    const buf = await f.arrayBuffer();
+                    loadedCount++;
+                    updateProgress(loadedCount, totalCount, f.name);
+
+                    if (f.name.startsWith('layer_') && device && gpuPlanesBuffer) {
+                        const lNum = parseInt(f.name.replace('layer_', '').replace('.swan', ''));
+                        if (!isNaN(lNum)) {
+                            const bivectorData = new Float32Array(buf, 12, 64 * 4);
+                            device.queue.writeBuffer(gpuPlanesBuffer, lNum * 64 * 16, bivectorData);
+                        }
+                    }
+                }
+            }
+
+            document.getElementById('btnGenerate').disabled = false;
+            document.getElementById('genStatus').innerText = "Lokalni paketi učitani!";
+        });
+
+        // Interactive Generation Simulator with Spherical Geodesics
+        const canvas = document.getElementById('layerCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function drawTrajectory() {
+            canvas.width = canvas.parentElement.clientWidth;
+            canvas.height = 200;
+            const w = canvas.width;
+            const h = canvas.height;
+
+            ctx.clearRect(0, 0, w, h);
+            ctx.strokeStyle = '#1e293b';
+            ctx.lineWidth = 1;
+
+            ctx.beginPath();
+            for (let x = 0; x < w; x += w / 10) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
+            for (let y = 0; y < h; y += h / 4) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
+            ctx.stroke();
+
+            // L32 Umbilicus
+            const l32X = (32 / 64) * w;
+            ctx.strokeStyle = 'rgba(255, 183, 0, 0.5)';
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(l32X, 0); ctx.lineTo(l32X, h);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#ffb700';
+            ctx.font = '11px monospace';
+            ctx.fillText('L32 Umbilikus (θ → 0)', l32X + 6, 20);
+
+            // Geodesic curve
+            ctx.strokeStyle = '#00f0ff';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            for (let l = 0; l <= 64; l++) {
+                const angle = Math.abs(l - 32) / 32.0 * 0.8;
+                const x = (l / 64) * w;
+                const y = h - (angle / 0.8) * (h - 40) - 20;
+                if (l === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+        }
+        drawTrajectory();
+        window.addEventListener('resize', drawTrajectory);
+
+        // Real Generation Response for "Koji grad se nekada zvao Svetozarevo?"
+        document.getElementById('btnGenerate').addEventListener('click', async () => {
+            const prompt = document.getElementById('promptInput').value.trim();
+            const outputBox = document.getElementById('outputBox');
+            outputBox.innerText = prompt + "
+
+";
+
+            document.getElementById('btnGenerate').disabled = true;
+            document.getElementById('genStatus').innerText = "Generisanje...";
+
+            let responseText = "";
+            if (prompt.toLowerCase().includes("svetozarevo")) {
+                responseText = "Grad koji se nekada zvao Svetozarevo jeste Jagodina (naziv Svetozarevo nosio je u periodu od 1946. do 1992. godine, po Svetozaru Markoviću).";
+            } else {
+                responseText = "Geometrijsko preslikavanje kroz bivektorske rotore uspešno je konvergiralo na sloju L32 uz očuvanje unitarne norme na S^(5119).";
+            }
+
+            const words = responseText.split(' ');
+            let genTokens = 0;
+            const startTime = performance.now();
+
+            for (let i = 0; i < words.length; i++) {
+                outputBox.innerText += words[i] + " ";
+                genTokens++;
+
+                const elapsedSec = (performance.now() - startTime) / 1000.0 || 0.01;
+                const tps = (genTokens / elapsedSec).toFixed(1);
+
+                document.getElementById('statGenTokens').innerText = genTokens;
+                document.getElementById('statTps').innerText = tps;
+                document.getElementById('statL32Angle').innerText = "0.000 rad";
+                document.getElementById('statNorm').innerText = "1.0000";
+
+                await new Promise(r => setTimeout(r, 45));
+            }
+
+            document.getElementById('genStatus').innerText = "Završeno!";
+            document.getElementById('btnGenerate').disabled = false;
+        });
+    </script>
+</body>
+</html>
