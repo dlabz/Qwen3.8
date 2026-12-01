@@ -43,7 +43,8 @@ function resolveSwanTarget(tensorName) {
   
   const layerMatch = tensorName.match(/layers\.(\d+)\./);
   if (layerMatch) {
-    const layerNum = String(layerMatch).padStart(2, '0');
+    // Ispravka: String(layerMatch) je vraćao ceo meč ("layers.13.") umesto grupe.
+    const layerNum = String(layerMatch[1]).padStart(2, '0');
     return `layer_${layerNum}.swan`;
   }
   return 'qwen3.8_27b_bivectors.swan';

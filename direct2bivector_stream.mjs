@@ -291,9 +291,15 @@ async function fetchByteRange(url, startByte, endByte) {
 }
 
 /**
- * Strimovanje bivektora uz pomoć HTTP Range čitanja (Niska potrošnja memorije)
+ * Strimovanje bivektora uz pomoć HTTP Range čitanja (Niska potrošnja memorije).
+ * Ispravljen tok: BF16 → F32 → direct2bivector projekcija (stride + RMS),
+ * identično WGSL shader-u i processDirect2BivectorCPU — bez sirovog sample-a.
+ * Tenzori širi od hiddenDim (npr. mlp gate/up/down_proj) se projektuju po
+ * hiddenDim-dimenzionalnim segmentima, pa se po tenzoru dobija
+ * rowsTotal = numel / hiddenDim dijagrama — isto kao za embed/lm_head.
+ * @param {{modelUrl:string, targetDim?:number, hiddenDim?:number, rowChunk?:number}} opts
  */
-export async function* direct2bivectorStream({ modelUrl, targetDim = 35, hiddenDim = 5120 }) {
+export async function* direct2bivectorStream({ modelUrl, targetDim = 35, hiddenDim = 5120, rowChunk = 4096 }) {
   // 1. Čitanje prva 8 bajtova za dužinu JSON zaglavlja
   const headerLenBuffer = await fetchByteRange(modelUrl, 0, 7);
   const headerLenView = new DataView(headerLenBuffer);
@@ -311,26 +317,60 @@ export async function* direct2bivectorStream({ modelUrl, targetDim = 35, hiddenD
     if (tensorName === '__metadata__') continue;
 
     const [start, end] = info.data_offsets;
-    const absStart = dataOffsetBase + start;
-    const absEnd = dataOffsetBase + end - 1;
+    const byteLen = end - start;
+    const dtype = info.dtype;
+    const bytesPerElem = dtype === 'F32' ? 4 : 2; // BF16/FP16 → 2
+    const totalElems = Math.floor(byteLen / bytesPerElem);
+    const numVectors = Math.max(Math.floor(totalElems / hiddenDim), 1);
 
-    // Preuzimamo samo bajtove ovog konkretnog tenzora
-    const tensorBuffer = await fetchByteRange(modelUrl, absStart, absEnd);
-    const floatData = new Float32Array(tensorBuffer);
+    const bivectors = new Float32Array(numVectors * targetDim);
 
-    const numVectors = Math.floor(floatData.length / hiddenDim) || 1;
-    const bivectorChart = new Float32Array(numVectors * targetDim);
+    // Chunkovano čitanje + CPU projekcija istom matematikom kao WGSL shader
+    let vecDone = 0;
+    while (vecDone < numVectors) {
+      const vectors = Math.min(rowChunk, numVectors - vecDone);
+      const elemStart = vecDone * hiddenDim;
+      const elemCount = Math.min(vectors * hiddenDim, totalElems - elemStart);
+      const absStart = dataOffsetBase + start + elemStart * bytesPerElem;
+      const absEnd = absStart + elemCount * bytesPerElem - 1;
+      const tensorBuffer = await fetchByteRange(modelUrl, absStart, absEnd);
 
-    // Bivektorska projekcija tenzora
-    for (let v = 0; v < numVectors; v++) {
-      const srcOffset = v * hiddenDim;
-      const dstOffset = v * targetDim;
-      for (let k = 0; k < targetDim; k++) {
-        bivectorChart[dstOffset + k] = floatData[srcOffset + (k % hiddenDim)] || 0;
+      let floatData;
+      if (dtype === 'BF16') {
+        const u16 = new Uint16Array(tensorBuffer);
+        floatData = bfloat16ToFloat32CPU(u16);
+      } else if (dtype === 'F32') {
+        floatData = new Float32Array(tensorBuffer);
+      } else if (dtype === 'F16') {
+        const u16 = new Uint16Array(tensorBuffer);
+        floatData = new Float32Array(u16.length);
+        for (let i = 0; i < u16.length; i++) {
+          const s = (u16[i] & 0x8000) ? -1 : 1;
+          const e = (u16[i] >> 10) & 0x1F;
+          const m = u16[i] & 0x3FF;
+          floatData[i] = e === 0 ? s * (m / 1024) * 2 ** -14
+                         : e === 31 ? (m ? NaN : s * Infinity)
+                         : s * (1 + m / 1024) * 2 ** (e - 15);
+        }
+      } else {
+        floatData = null; // npr. BOOL/I8/U8 — bez projekcije
+      }
+
+      if (floatData) {
+        const got = Math.floor(floatData.length / hiddenDim);
+        if (got > 0) {
+          const chunkCharts = processDirect2BivectorCPU(floatData, got, hiddenDim, targetDim);
+          bivectors.set(chunkCharts, vecDone * targetDim);
+          vecDone += got;
+        } else {
+          break;
+        }
+      } else {
+        break;
       }
     }
 
-    yield { tensorName, numVectors, bivectorChart };
+    yield { tensorName, numVectors: vecDone, dtype, bivectorChart: bivectors.subarray(0, vecDone * targetDim) };
   }
 }
 
