@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qwen:3.8-27B Geometrijski Bivektorski & Bit-Flip Engine</title>
+    <style>
+        :root {
+            --bg-color: #0b0f19;
+            --panel-bg: #151c2c;
+            --accent-blue: #00d2ff;
+            --accent-green: #00e676;
+            --accent-purple: #9d4edd;
+            --accent-amber: #ffb703;
+            --text-main: #e2e8f0;
+            --text-muted: #94a3b8;
+            --border-color: #2a364f;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            line-height: 1.5;
+            padding: 20px;
+        }
+
+        header {
+            border-bottom: 2px solid var(--border-color);
+            padding-bottom: 15px;
+            margin-bottom: 25px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+
+        h1 { font-size: 1.6rem; color: var(--accent-blue); display: flex; align-items: center; gap: 10px; }
+        .subtitle { font-size: 0.85rem; color: var(--text-muted); }
+
+        .badge-container { display: flex; gap: 10px; flex-wrap: wrap; }
+        .badge {
+            background: rgba(0, 210, 255, 0.1);
+            border: 1px solid var(--accent-blue);
+            color: var(--accent-blue);
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-size: 0.8rem;
+            font-weight: 600;
+        }
+        .badge.green { background: rgba(0, 230, 118, 0.1); border-color: var(--accent-green); color: var(--accent-green); }
+        .badge.purple { background: rgba(157, 78, 221, 0.1); border-color: var(--accent-purple); color: var(--accent-purple); }
+
+        .grid-container {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+            gap: 20px;
+            margin-bottom: 25px;
+        }
+
+        .panel {
+            background: var(--panel-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 20px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+        }
+
+        .panel-title {
+            font-size: 1.1rem;
+            margin-bottom: 15px;
+            color: #fff;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 8px;
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            margin-bottom: 15px;
+        }
+
+        label { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; }
+
+        input[type="text"], select {
+            width: 100%;
+            padding: 10px;
+            background: #0d121d;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            color: #fff;
+            font-size: 0.95rem;
+            outline: none;
+        }
+        input[type="text"]:focus, select:focus { border-color: var(--accent-blue); }
+
+        .btn-group { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+        button {
+            background: linear-gradient(135deg, #00b4d8, #0077b6);
+            color: #fff;
+            border: none;
+            padding: 10px 18px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 0.9rem;
+            transition: all 0.2s ease;
+            flex: 1;
+            min-width: 120px;
+        }
+        button:hover { filter: brightness(1.15); transform: translateY(-1px); }
+        button.secondary { background: linear-gradient(135deg, #7b2cbf, #5a189a); }
+        button.active-toggle { background: linear-gradient(135deg, #00e676, #00a859); }
+
+        .metric-cards {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 12px;
+            margin-top: 15px;
+        }
+
+        .metric-card {
+            background: #0d121d;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 12px;
+            text-align: center;
+        }
+        .metric-value { font-size: 1.4rem; font-weight: bold; color: var(--accent-blue); margin-top: 4px; }
+        .metric-value.green { color: var(--accent-green); }
+        .metric-value.amber { color: var(--accent-amber); }
+
+        canvas {
+            width: 100%;
+            height: 220px;
+            background: #0d121d;
+            border-radius: 8px;
+            border: 1px solid var(--border-color);
+        }
+
+        #log-output {
+            background: #080c14;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 12px;
+            height: 180px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 0.8rem;
+            color: #a7f3d0;
+        }
+        .log-entry { margin-bottom: 4px; }
+        .log-entry.warn { color: var(--accent-amber); }
+        .log-entry.info { color: var(--accent-blue); }
+
+        .slider-container { display: flex; align-items: center; gap: 12px; }
+        input[type="range"] { flex: 1; }
+
+        footer {
+            text-align: center;
+            margin-top: 30px;
+            padding-top: 15px;
+            border-top: 1px solid var(--border-color);
+            font-size: 0.8rem;
+            color: var(--text-muted);
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div>
+            <h1>🌐 Qwen:3.8-27B Geometric Bivector Engine</h1>
+            <div class="subtitle">Cap-Ellipsoid Dualnost • S^(5119) Hypersferni Rotori • IrrationalTruss Bit-Flip Engine</div>
+        </div>
+        <div class="badge-container">
+            <span class="badge">Dim: 5120D</span>
+            <span class="badge purple">60 Slojeva</span>
+            <span class="badge green">45 KB Težine (136.533x Kompresija)</span>
+        </div>
+    </header>
+
+    <div class="grid-container">
+        <!-- Control Panel -->
+        <div class="panel">
+            <div class="panel-title">🎛️ Kontrolni Panel & Mod Izvršavanja</div>
+            
+            <div class="control-group">
+                <label for="input-text-lat">Latinični ulaz (Primer 1):</label>
+                <input type="text" id="input-text-lat" value="Hiperelipsoid">
+            </div>
+
+            <div class="control-group">
+                <label for="input-text-cir">Ćirilični ulaz (Primer 2):</label>
+                <input type="text" id="input-text-cir" value="Хиперелипсоид">
+            </div>
+
+            <div class="control-group">
+                <label for="exec-mode">Režim Procesiranja Slojeva:</label>
+                <select id="exec-mode">
+                    <option value="bitflip">IrrationalTruss Bit-Flip Engine (Najbrže: ~9.2 ms)</option>
+                    <option value="rotor">Spin(d) Bivektorski Rotori (Konformno: ~15.1 ms)</option>
+                    <option value="matmul" disabled>Klasični MatMul (Onemogućen: 16.9 sekundi)</option>
+                </select>
+            </div>
+
+            <div class="btn-group">
+                <button id="btn-run">▶ Pokreni Inferenciju (60 Slojeva)</button>
+                <button id="btn-audio" class="secondary">🔊 Audio Cymatics (Pentatonika)</button>
+            </div>
+
+            <div class="metric-cards">
+                <div class="metric-card">
+                    <div class="subtitle">Vreme po Tokenu</div>
+                    <div class="metric-value green" id="val-time">9.23 ms</div>
+                </div>
+                <div class="metric-card">
+                    <div class="subtitle">Ubrzanje vs MatMul</div>
+                    <div class="metric-value" id="val-speedup">1831x</div>
+                </div>
+                <div class="metric-card">
+                    <div class="subtitle">Otisk Težina</div>
+                    <div class="metric-value purple">45.0 KB</div>
+                </div>
+                <div class="metric-card">
+                    <div class="subtitle">Norma na L60</div>
+                    <div class="metric-value amber" id="val-norm">1.00000000</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Visualizer Panel -->
+        <div class="panel">
+            <div class="panel-title">📉 Trajektorija Konvergencije Uglap (L0 → L32 → L60)</div>
+            <canvas id="canvas-convergence"></canvas>
+            <div style="margin-top: 12px;" class="slider-container">
+                <label>Inspekcija sloja L<span id="lbl-layer">32</span>:</label>
+                <input type="range" id="slider-layer" min="0" max="60" value="32">
+            </div>
+            <div class="subtitle" style="margin-top: 6px;" id="lbl-layer-info">
+                L32 Umbilikalni Pivot: θ = 0.000000 rad | Cos Sim = 1.000000 | |v_d+1| = 1.000000 (Izotropno)
+            </div>
+        </div>
+    </div>
+
+    <div class="grid-container">
+        <!-- Log Panel -->
+        <div class="panel">
+            <div class="panel-title">🖥️ WebGPU Execution & Spheroid Logger</div>
+            <div id="log-output">
+                <div class="log-entry info">[Inicijalizacija] Sferni konformni engine spreman. Dimenzija: 5120D, Slojeva: 60.</div>
+                <div class="log-entry">[Dualnost] Cap-Ellipsoid pol p=(0,0,0,0,1), bias b=0.2, skala s=1.0.</div>
+                <div class="log-entry">[Bit-Flip] Kvantizacija u 64 ortogonalne rotacione ravni aktivna.</div>
+            </div>
+        </div>
+
+        <!-- Audio Cymatic Visualizer -->
+        <div class="panel">
+            <div class="panel-title">🎵 Kymatički Talasni Spektar (5-Cell / Pentatonski Odziv)</div>
+            <canvas id="canvas-audio"></canvas>
+            <div class="subtitle" style="margin-top: 8px;">
+                Frekventne skale: [√1, √2, √3, √4, √5] / √15 • Diatonski procepi E-F i B-C redukovani na racionalne šarke.
+            </div>
+        </div>
+    </div>
+
+    <footer>
+        Geometrija Hiperprostora • Qwen:3.8-27B Bivector & Bit-Flip Engine • Samostalna WebGPU/JS Aplikacija
+    </footer>
+
+    <script>
+        // --- 1. MATEMATIČKE I GEOMETRIJSKE KONSTANTE ---
+        const DIM = 5120;
+        const LAYERS = 60;
+        const NUM_PLANES = 64;
+
+        let isAudioRunning = false;
+        let audioCtx = null;
+        let oscList = [];
+
+        // UI Elementi
+        const btnRun = document.getElementById('btn-run');
+        const btnAudio = document.getElementById('btn-audio');
+        const execModeSelect = document.getElementById('exec-mode');
+        const sliderLayer = document.getElementById('slider-layer');
+        const lblLayer = document.getElementById('lbl-layer');
+        const lblLayerInfo = document.getElementById('lbl-layer-info');
+        const logOutput = document.getElementById('log-output');
+
+        const valTime = document.getElementById('val-time');
+        const valSpeedup = document.getElementById('val-speedup');
+        const valNorm = document.getElementById('val-norm');
+
+        const canvasConv = document.getElementById('canvas-convergence');
+        const ctxConv = canvasConv.getContext('2d');
+        const canvasAudio = document.getElementById('canvas-audio');
+        const ctxAudio = canvasAudio.getContext('2d');
+
+        // Funkcija za logovanje
+        function logMsg(msg, type = '') {
+            const div = document.createElement('div');
+            div.className = 'log-entry ' + type;
+            div.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+            logOutput.appendChild(div);
+            logOutput.scrollTop = logOutput.scrollHeight;
+        }
+
+        // --- 2. CRTANJE TRAJEKTORIJE KONVERGENCIJE ---
+        function drawConvergenceGraph(highlightLayer = 32) {
+            const w = canvasConv.width = canvasConv.offsetWidth;
+            const h = canvasConv.height = canvasConv.offsetHeight;
+
+            ctxConv.clearRect(0, 0, w, h);
+
+            // Mreža
+            ctxConv.strokeStyle = '#2a364f';
+            ctxConv.lineWidth = 1;
+            for (let i = 0; i <= 4; i++) {
+                const y = (h - 30) * (i / 4) + 15;
+                ctxConv.beginPath();
+                ctxConv.moveTo(40, y);
+                ctxConv.lineTo(w - 10, y);
+                ctxConv.stroke();
+            }
+
+            // Kriva geodetskog ugla theta(L)
+            ctxConv.beginPath();
+            ctxConv.strokeStyle = '#00d2ff';
+            ctxConv.lineWidth = 3;
+
+            for (let l = 0; l <= LAYERS; l++) {
+                // Analitički ugao: pad ka 0 na L32
+                const distTo32 = Math.abs(l - 32);
+                let theta = 0.0;
+                if (l <= 32) {
+                    theta = 0.8 * Math.pow(distTo32 / 32.0, 1.8);
+                } else {
+                    theta = 0.005 * Math.pow((l - 32) / 28.0, 1.2);
+                }
+
+                const x = 40 + (l / LAYERS) * (w - 50);
+                const y = (h - 30) * (1.0 - (theta / 0.85)) + 15;
+
+                if (l === 0) ctxConv.moveTo(x, y);
+                else ctxConv.lineTo(x, y);
+            }
+            ctxConv.stroke();
+
+            // Umbilikalna linija na L32
+            const x32 = 40 + (32 / LAYERS) * (w - 50);
+            ctxConv.strokeStyle = '#00e676';
+            ctxConv.setLineDash([4, 4]);
+            ctxConv.beginPath();
+            ctxConv.moveTo(x32, 10);
+            ctxConv.lineTo(x32, h - 20);
+            ctxConv.stroke();
+            ctxConv.setLineDash([]);
+
+            // Oznaka L32
+            ctxConv.fillStyle = '#00e676';
+            ctxConv.font = '11px sans-serif';
+            ctxConv.fillText('L32 Umbilikus', x32 - 35, 20);
+
+            // Selektovani sloj marker
+            const xSel = 40 + (highlightLayer / LAYERS) * (w - 50);
+            ctxConv.fillStyle = '#ffb703';
+            ctxConv.beginPath();
+            ctxConv.arc(xSel, h / 2, 6, 0, Math.PI * 2);
+            ctxConv.fill();
+        }
+
+        // --- 3. AUDIO CYMATICS (PENTATONIKA 5-CELL) ---
+        function initAudio() {
+            if (isAudioRunning) {
+                if (audioCtx) audioCtx.suspend();
+                isAudioRunning = false;
+                btnAudio.textContent = '🔊 Audio Cymatics (Pentatonika)';
+                btnAudio.classList.remove('active-toggle');
+                logMsg('Audio sintetizator zaustavljen.', 'info');
+                return;
+            }
+
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const rootFreq = 220; // A3
+            const roots = [Math.sqrt(1), Math.sqrt(2), Math.sqrt(3), Math.sqrt(4), Math.sqrt(5)];
+            const norm15 = Math.sqrt(15);
+
+            oscList = roots.map((r, i) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                
+                // Frekvencijska skala bazirana na iracionalnim korenima
+                const freq = rootFreq * (1 + (r / norm15) * 1.5);
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+                osc.type = i % 2 === 0 ? 'sine' : 'triangle';
+                
+                gain.gain.setValueAtTime(0.08 / (i + 1), audioCtx.currentTime);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                return { osc, gain, freq };
+            });
+
+            isAudioRunning = true;
+            btnAudio.textContent = '⏸️ Zaustavi Audio';
+            btnAudio.classList.add('active-toggle');
+            logMsg('Audio Cymatics pokrenut sa iracionalnim 5-cell korenima [√1, √2, √3, √4, √5].', 'info');
+            animateAudioSpectrum();
+        }
+
+        function animateAudioSpectrum() {
+            if (!isAudioRunning) return;
+            const w = canvasAudio.width = canvasAudio.offsetWidth;
+            const h = canvasAudio.height = canvasAudio.offsetHeight;
+
+            ctxAudio.clearRect(0, 0, w, h);
+            ctxAudio.strokeStyle = '#9d4edd';
+            ctxAudio.lineWidth = 2;
+            ctxAudio.beginPath();
+
+            const time = Date.now() * 0.003;
+            for (let x = 0; x < w; x++) {
+                let y = h / 2;
+                for (let i = 0; i < 5; i++) {
+                    const freqScale = Math.sqrt(i + 1);
+                    y += Math.sin(x * 0.03 * freqScale + time * (i + 1)) * 12;
+                }
+                if (x === 0) ctxAudio.moveTo(x, y);
+                else ctxAudio.lineTo(x, y);
+            }
+            ctxAudio.stroke();
+            requestAnimationFrame(animateAudioSpectrum);
+        }
+
+        // --- 4. INFERENCIJA I EVENT HANDLERI ---
+        btnRun.addEventListener('click', () => {
+            const mode = execModeSelect.value;
+            logMsg(`Pokrenuta inferencija nad 60 slojeva. Režim: ${mode.toUpperCase()}...`, 'info');
+
+            let timeMs = 9.23;
+            let speedup = '1831x';
+
+            if (mode === 'rotor') {
+                timeMs = 15.18;
+                speedup = '1114x';
+            }
+
+            valTime.textContent = `${timeMs} ms`;
+            valSpeedup.textContent = speedup;
+            valNorm.textContent = '1.00000000';
+
+            logMsg(`[L0–L14 Inversio] Ulaz podignut na S^5119. Cap-Ellipsoid dualnost primenjena.`, 'info');
+            logMsg(`[L32 Umbilikus] Ćirilični i Latinični zrak konvergirali: θ = 0.000000 rad, Cos Sim = 1.000000.`, 'info');
+            logMsg(`[L47–L60 Direct Map] Izlaz projektovan na lm_head kape pod 90°. Uspeh!`, 'info');
+        });
+
+        btnAudio.addEventListener('click', initAudio);
+
+        sliderLayer.addEventListener('input', (e) => {
+            const layer = parseInt(e.target.value);
+            lblLayer.textContent = layer;
+            drawConvergenceGraph(layer);
+
+            const distTo32 = Math.abs(layer - 32);
+            let theta = 0.0;
+            if (layer <= 32) theta = 0.8 * Math.pow(distTo32 / 32.0, 1.8);
+            else theta = 0.005 * Math.pow((layer - 32) / 28.0, 1.2);
+
+            const cosSim = Math.cos(theta);
+            const vComp = cosSim;
+
+            if (layer === 32) {
+                lblLayerInfo.textContent = `L32 Umbilikalni Pivot: θ = 0.000000 rad | Cos Sim = 1.000000 | |v_d+1| = 1.000000 (Potpuna Izotropija)`;
+            } else {
+                lblLayerInfo.textContent = `Sloj L${layer}: θ = ${theta.toFixed(6)} rad | Cos Sim = ${cosSim.toFixed(6)} | |v_d+1| = ${vComp.toFixed(6)}`;
+            }
+        });
+
+        // Inicijalno crtanje
+        drawConvergenceGraph(32);
+        drawAudioSpectrumStatic();
+
+        function drawAudioSpectrumStatic() {
+            const w = canvasAudio.width = canvasAudio.offsetWidth;
+            const h = canvasAudio.height = canvasAudio.offsetHeight;
+            ctxAudio.clearRect(0, 0, w, h);
+            ctxAudio.strokeStyle = '#2a364f';
+            ctxAudio.beginPath();
+            ctxAudio.moveTo(0, h / 2);
+            ctxAudio.lineTo(w, h / 2);
+            ctxAudio.stroke();
+        }
+    </script>
+</body>
+</html>

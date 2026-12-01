@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>7×7 BPE Geometric Engine</title></head>
+<body style="background:#0a0a0a;color:#0f0;font-family:monospace">
+<pre id="out"></pre>
+<script>
+// ============================================================
+//  CONFIG — sized for Dell 5300 / Intel UHD / 8GB RAM
+// ============================================================
+const HIDDEN   = 64;        // 32 orthogonal 2D planes
+const VOCAB    = 256;       // byte-level BPE
+const SEQ      = 128;       // context window
+const LAYERS   = 32;        // simulating L15→L47
+const KERNEL   = 7;         // 7×7 BPE skip column
+const W_SIZE   = 5;         // sliding window
+const W_STEP   = 3;         // stride (overlap = 2)
+
+// ============================================================
+//  WGSL SHADERS
+// ============================================================
+
+// R(π/2) rotor: 90° rotation in each orthogonal 2D plane
+// v' = R v R†  where R = (√2/2)(1 - B_ij)
+const rotorWGSL = /* wgsl */`
+struct Params { planes: u32, _p: vec3<u32> }
+@group(0) @binding(0) var<storage, read_write> v: array<f32>;
+@group(0) @binding(1) var<uniform> p: Params;
+
+@compute @workgroup_size(32)
+fn main(@builtin(global_invocation_id) g: vec3<u32>) {
+  let plane = g.x;
+  if (plane >= p.planes) { return; }
+  let i = plane * 2u;
+  let x = v[i];
+  let y = v[i + 1u];
+  // 90° rotation: (x, y) → (−y, x)
+  v[i]      = -y;
+  v[i + 1u] =  x;
+}
+`;
+
+// Sliding window: w=5, s=3
+// Gathers overlapping windows from the sequence
+const slideWGSL = /* wgsl */`
+struct Cfg { seq: u32, hidden: u32, wsize: u32, wstep: u32 }
+@group(0) @binding(0) var<storage, read>      src: array<f32>;
+@group(0) @binding(1) var<storage, read_write> dst: array<f32>;
+@group(0) @binding(2) var<uniform> cfg: Cfg;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) g: vec3<u32>) {
+  let win_idx = g.x;
+  let dim     = g.y;
+  let num_wins = (cfg.seq - cfg.wsize) / cfg.wstep + 1u;
+  if (win_idx >= num_wins || dim >= cfg.hidden) { return; }
+
+  let start = win_idx * cfg.wstep;
+  var acc = 0.0;
+  for (var k = 0u; k < cfg.wsize; k++) {
+    let tok = start + k;
+    acc += src[tok * cfg.hidden + dim];
+  }
+  // Normalize by window size (√5 scaling from your construct)
+  dst[win_idx * cfg.hidden + dim] = acc / sqrt(f32(cfg.wsize));
+}
+`;
+
+// 7×7 BPE skip column: conv1d kernel over embedding/logit space
+const bpeConvWGSL = /* wgsl */`
+struct Cfg { seq: u32, channels: u32, ksize: u32, _p: u32 }
+@group(0) @binding(0) var<storage, read>      input:  array<f32>;
+@group(0) @binding(1) var<storage, read>      kernel: array<f32>;
+@group(0) @binding(2) var<storage, read_write> output: array<f32>;
+@group(0) @binding(3) var<uniform> cfg: Cfg;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) g: vec3<u32>) {
+  let pos = g.x;
+  let ch  = g.y;
+  if (pos >= cfg.seq || ch >= cfg.channels) { return; }
+
+  let half = cfg.ksize / 2u;
+  var acc = 0.0;
+  for (var k = 0u; k < cfg.ksize; k++) {
+    let src_pos = i32(pos) + i32(k) - i32(half);
+    if (src_pos >= 0 && src_pos < i32(cfg.seq)) {
+      acc += input[u32(src_pos) * cfg.channels + ch]
+           * kernel[k * cfg.channels + ch];
+    }
+  }
+  output[pos * cfg.channels + ch] = acc;
+}
+`;
+
+// Logit projection: hidden → vocab (cross-embed = BPE weight tying)
+const logitWGSL = /* wgsl */`
+struct Cfg { hidden: u32, vocab: u32, _p: vec2<u32> }
+@group(0) @binding(0) var<storage, read>      hidden: array<f32>;
+@group(0) @binding(1) var<storage, read>      embed:  array<f32>; // tied weights
+@group(0) @binding(2) var<storage, read_write> logits: array<f32>;
+@group(0) @binding(3) var<uniform> cfg: Cfg;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) g: vec3<u32>) {
+  let v = g.x;
+  if (v >= cfg.vocab) { return; }
+  var dot = 0.0;
+  for (var h = 0u; h < cfg.hidden; h++) {
+    dot += hidden[h] * embed[v * cfg.hidden + h];
+  }
+  logits[v] = dot;
+}
+`;
+
+// ============================================================
+//  WEBGPU INIT
+// ============================================================
+async function initGPU() {
+  const adapter = await navigator.gpu.requestAdapter({
+    powerPreference: 'low-power'  // Intel UHD, not discrete
+  });
+  if (!adapter) throw new Error('No WebGPU adapter (try chrome://flags/#enable-unsafe-webgpu)');
+  const device = await adapter.requestDevice();
+
+  const mkPipeline = (code) => {
+    const module = device.createShaderModule({ code });
+    return device.createComputePipeline({
+      layout: 'auto',
+      compute: { module, entryPoint: 'main' }
+    });
+  };
+
+  return {
+    device,
+    rotor:   mkPipeline(rotorWGSL),
+    slide:   mkPipeline(slideWGSL),
+    bpeConv: mkPipeline(bpeConvWGSL),
+    logit:   mkPipeline(logitWGSL)
+  };
+}
+
+// ============================================================
+//  BUFFER FACTORY — zero-alloc inference loop
+// ============================================================
+function mkBuf(device, size, usage, mapped = false) {
+  return device.createBuffer({
+    size: size * 4,
+    usage,
+    mappedAtCreation: mapped
+  });
+}
+
+const S = GPUBufferUsage.STORAGE;
+const R = GPUBufferUsage.READ;
+const C = GPUBufferUsage.COPY_DST;
+const U = GPUBufferUsage.UNIFORM;
+
+// ============================================================
+//  AUDIO WORKLET — real-time token scheduler
+// ============================================================
+const workletCode = `
+class TokenProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.buffer = new Int32Array(256);  // ring buffer
+    this.head = 0;
+    this.tail = 0;
+    this.port.onmessage = (e) => {
+      // Main thread pushes generated tokens
+      for (const tok of e.data) {
+        this.buffer[this.head & 255] = tok;
+        this.head++;
+      }
+    };
+  }
+  process(inputs, outputs) {
+    const out = outputs[0][0];
+    for (let i = 0; i < out.length; i++) {
+      if (this.tail < this.head) {
+        const tok = this.buffer[this.tail & 255];
+        this.tail++;
+        out[i] = tok / 256.0;  // encode token as audio level
+        this.port.postMessage({ type: 'token', value: tok });
+      } else {
+        out[i] = 0;  // underrun — GPU can't keep up
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('token-processor', TokenProcessor);
+`;
+
+// ============================================================
+//  GENERATION PIPELINE
+// ============================================================
+async function generate(gpu, state, embedBuf) {
+  const { device } = gpu;
+  const encoder = device.createCommandEncoder();
+
+  // --- Pass 1: 7×7 BPE embed column ---
+  {
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(gpu.bpeConv);
+    pass.setBindGroup(0, device.createBindGroup({
+      layout: gpu.bpeConv.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: state.hidden } },
+        { binding: 1, resource: { buffer: state.bpeKernel } },
+        { binding: 2, resource: { buffer: state.hiddenPost } },
+        { binding: 3, resource: { buffer: state.convCfg } }
+      ]
+    }));
+    pass.dispatchWorkgroups(Math.ceil(SEQ / 64), HIDDEN);
+    pass.end();
+  }
+
+  // --- Pass 2: L15→L47 rotor + sliding window ---
+  for (let layer = 0; layer < LAYERS; layer++) {
+    // Rotor: 90° in each 2D plane
+    {
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(gpu.rotor);
+      pass.setBindGroup(0, device.createBindGroup({
+        layout: gpu.rotor.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: state.hiddenPost } },
+          { binding: 1, resource: { buffer: state.rotorCfg } }
+        ]
+      }));
+      pass.dispatchWorkgroups(HIDDEN / 2);
+      pass.end();
+    }
+    // Sliding window w=5 s=3
+    {
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(gpu.slide);
+      pass.setBindGroup(0, device.createBindGroup({
+        layout: gpu.slide.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: state.hiddenPost } },
+          { binding: 1, resource: { buffer: state.windowed } },
+          { binding: 2, resource: { buffer: state.slideCfg } }
+        ]
+      }));
+      const numWins = Math.floor((SEQ - W_SIZE) / W_STEP) + 1;
+      pass.dispatchWorkgroups(Math.ceil(numWins / 64), HIDDEN);
+      pass.end();
+    }
+  }
+
+  // --- Pass 3: 7×7 BPE logit column ---
+  {
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(gpu.bpeConv);
+    pass.setBindGroup(0, device.createBindGroup({
+      layout: gpu.bpeConv.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: state.windowed } },
+        { binding: 1, resource: { buffer: state.bpeKernel } },
+        { binding: 2, resource: { buffer: state.logitIn } },
+        { binding: 3, resource: { buffer: state.convCfg } }
+      ]
+    }));
+    pass.dispatchWorkgroups(Math.ceil(SEQ / 64), HIDDEN);
+    pass.end();
+  }
+
+  // --- Pass 4: Logit projection (cross-embed = BPE) ---
+  {
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(gpu.logit);
+    pass.setBindGroup(0, device.createBindGroup({
+      layout: gpu.logit.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: state.logitIn } },
+        { binding: 1, resource: { buffer: embedBuf } },  // tied weights
+        { binding: 2, resource: { buffer: state.logits } },
+        { binding: 3, resource: { buffer: state.logitCfg } }
+      ]
+    }));
+    pass.dispatchWorkgroups(Math.ceil(VOCAB / 64));
+    pass.end();
+  }
+
+  // --- Readback: logits → CPU ---
+  encoder.copyBufferToBuffer(state.logits, 0, state.logitsRead, 0, VOCAB * 4);
+  device.queue.submit([encoder.finish()]);
+
+  await state.logitsRead.mapAsync(GPUMapMode.READ);
+  const logits = new Float32Array(state.logitsRead.getMappedRange());
+
+  // Argmax (greedy) — swap with top-k sampling if needed
+  let best = 0;
+  for (let i = 1; i < VOCAB; i++) {
+    if (logits[i] > logits[best]) best = i;
+  }
+  state.logitsRead.unmap();
+  return best;
+}
+
+// ============================================================
+//  MAIN
+// ============================================================
+async function main() {
+  const out = document.getElementById('out');
+  out.textContent = 'Initializing WebGPU...\n';
+
+  const gpu = await initGPU();
+  const { device } = gpu;
+
+  // --- Allocate buffers (once, zero-alloc loop) ---
+  const state = {
+    hidden:     mkBuf(device, SEQ * HIDDEN, S | C),
+    hiddenPost: mkBuf(device, SEQ * HIDDEN, S),
+    windowed:   mkBuf(device, SEQ * HIDDEN, S),
+    logitIn:    mkBuf(device, SEQ * HIDDEN, S),
+    logits:     mkBuf(device, VOCAB, S),
+    logitsRead: mkBuf(device, VOCAB, R | C),
+    bpeKernel:  mkBuf(device, KERNEL * HIDDEN, S | C),
+    rotorCfg:   mkBuf(device, 4, U | C),
+    slideCfg:   mkBuf(device, 4, U | C),
+    convCfg:    mkBuf(device, 4, U | C),
+    logitCfg:   mkBuf(device, 4, U | C),
+  };
+
+  // Embedding matrix (tied with logit projection = BPE cross)
+  const embedBuf = mkBuf(device, VOCAB * HIDDEN, S | C);
+
+  // --- Write config uniforms ---
+  device.queue.writeBuffer(state.rotorCfg, 0, new Uint32Array([HIDDEN/2, 0,0,0]));
+  device.queue.writeBuffer(state.slideCfg, 0, new Uint32Array([SEQ, HIDDEN, W_SIZE, W_STEP]));
+  device.queue.writeBuffer(state.convCfg,  0, new Uint32Array([SEQ, HIDDEN, KERNEL, 0]));
+  device.queue.writeBuffer(state.logitCfg, 0, new Uint32Array([HIDDEN, VOCAB, 0, 0]));
+
+  // --- Initialize embedding with random BPE-like structure ---
+  const embedData = new Float32Array(VOCAB * HIDDEN);
+  for (let i = 0; i < embedData.length; i++) {
+    embedData[i] = (Math.random() - 0.5) * 0.1;
+  }
+  device.queue.writeBuffer(embedBuf, 0, embedData);
+
+  // --- AudioWorklet setup ---
+  const ctx = new AudioContext({ sampleRate: 48000 });
+  const blob = new Blob([workletCode], { type: 'application/javascript' });
+  const url = URL.createObjectURL(blob);
+  await ctx.audioWorklet.addModule(url);
+  const node = new AudioWorkletNode(ctx, 'token-processor');
+  node.connect(ctx.destination);
+
+  // Token output display
+  const tokenBuf = [];
+  node.port.onmessage = (e) => {
+    if (e.data.type === 'token') {
+      tokenBuf.push(e.data.value);
+      if (tokenBuf.length > 40) tokenBuf.shift();
+      out.textContent = tokenBuf.map(t =>
+        t >= 32 && t < 127 ? String.fromCharCode(t) : `[${t}]`
+      ).join('');
+    }
+  };
+
+  // --- Generation loop: fill audio ring buffer ahead of time ---
+  const inputTokens = new Uint8Array([72, 101, 108, 108, 111]); // "Hello"
+  device.queue.writeBuffer(state.hidden, 0, inputTokens.map(t => t / 256.0));
+
+  out.textContent += 'Generating...\n';
+
+  // Generate in batches to stay ahead of audio consumption
+  async function genLoop() {
+    while (true) {
+      const batch = [];
+      for (let i = 0; i < 8; i++) {
+        const tok = await generate(gpu, state, embedBuf);
+        batch.push(tok);
+        // Feed back as next input (autoregressive)
+        const next = new Float32Array(HIDDEN);
+        next[tok % HIDDEN] = 1.0;
+        device.queue.writeBuffer(state.hidden, 0, next);
+      }
+      node.port.postMessage(batch);
+      await new Promise(r => setTimeout(r, 0));  // yield to audio thread
+    }
+  }
+
+  ctx.resume().then(() => genLoop());
+}
+
+main().catch(e => {
+  document.getElementById('out').textContent = 'ERROR: ' + e.message;
+});
+</script>
+</body>
+</html>

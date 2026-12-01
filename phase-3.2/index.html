@@ -317,11 +317,12 @@
 
 
     <script type="module">
-                import { SwanShardLoader } from './swan_shard_loader.js';
+        import { SwanFullModelLoader } from './swan_layer_loader.js';
 
+        //https://dlabz.github.io/Qwen3.8/phase-3.2
         // Inicijalizacija konekcije ka GitHub Pages repozitorijumu
-        const GITHUB_PAGES_URL = 'https://dlabz.github.io/Qwen3.8/phase-3.2';
-        const loader = new SwanShardLoader(GITHUB_PAGES_URL, 18, 60);
+        const GITHUB_PAGES_URL = './';
+        const loader = new SwanFullModelLoader(GITHUB_PAGES_URL);
 
         // Pretpostavimo da je device prethodno inicijalizovan preko WebGPU
         // loader.loadAllShards(device, gpuPlanesBuffer, (shardIdx, shardPct, totalPct) => {
@@ -425,7 +426,8 @@
                 //log(`Učitano ${swan.vectorCount} bivektora (${swan.vectorsF32.byteLength} B) iz sloja 0.`);
 
                 // 2. Uzmi npr. prvih 64 vektora (ili ceo niz) bez kopiranja memorije i spakuj u GPUBuffer
-               //const sliceF32 = swan.sliceVectors(0, Math.min(64, swan.vectorCount));
+                //const sliceF32 = swan.sliceVectors(0, Math.min(64, swan.vectorCount));
+                /*
                 const gpuPlanesBuffer = device.createBuffer({
                     label: 'swan_layer0_rotors',
                     size: 1024,
@@ -434,7 +436,8 @@
                 });
                 //new Float32Array(rotorBuffer.getMappedRange()).set(sliceF32);
                 gpuPlanesBuffer.unmap();
-//planesPacked = packed;
+                */
+                //planesPacked = packed;
 
                 // Verify disjointness
                 const used = new Set();
@@ -456,11 +459,13 @@
                 document.getElementById('btnRun').disabled = false;
                 log('WebGPU engine spreman.');
 
-                    // Pretpostavimo da je device prethodno inicijalizovan preko WebGPU
-    loader.loadAllShards(device, gpuPlanesBuffer, (shardIdx, shardPct, totalPct) => {
-         document.getElementById('progressBar').style.width = `${totalPct}%`;
-         document.getElementById('loadStatus').innerText = `Učitavanje šarda ${shardIdx}/18 (${shardPct}%) — Ukupno: ${totalPct}%`;
-     });
+                // Pretpostavimo da je device prethodno inicijalizovan preko WebGPU
+                    await loader.loadLayers(device);
+                    /*
+                    {
+                    document.getElementById('progressBar').style.width = `${totalPct}%`;
+                    document.getElementById('loadStatus').innerText = `Učitavanje šarda ${shardIdx}/18 (${shardPct}%) — Ukupno: ${totalPct}%`;
+                });*/
             } catch (e) {
                 log(`❌ ${e.message}`);
                 setStatus('Greška', 'status-idle');

@@ -9,11 +9,10 @@ export class SwanShardLoader {
         this.loadedShards = 0;
         this.layerMap = new Map(); // Karta slojeva i pripadajućih bivektora
     }
-
     // 1. STRIMOVANJE POJEDINAČNOG .SWAN ŠARDA DIREKTNO U WEBGPU BAFER
     async fetchShard(shardIndex, device, gpuPlanesBuffer, onProgress) {
-        const shardUrl = `${this.baseUrl}/model-shard-${String(shardIndex).padStart(2, '0')}.swan`;
-        
+        const shardUrl = `${this.baseUrl}/layer_layers.${String(shardIndex)}.%2C${String(shardIndex)}.swan`;
+        console.log({shardUrl});
         try {
             const response = await fetch(shardUrl);
             if (!response.ok) {

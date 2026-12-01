@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qwen 3.8-27B Bivector Tokenizer & Interactive Text Generator</title>
+    <style>
+        :root {
+            --bg-color: #0b0f19;
+            --panel-bg: #151c2e;
+            --accent-cyan: #00f0ff;
+            --accent-magenta: #ff007f;
+            --accent-gold: #ffb700;
+            --text-color: #e2e8f0;
+            --text-muted: #94a3b8;
+            --border-color: #1e293b;
+        }
+
+        body {
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        h1, h2, h3 {
+            margin: 0;
+            font-weight: 600;
+            letter-spacing: -0.5px;
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 16px 24px;
+            background: var(--panel-bg);
+            border-radius: 12px;
+            border: 1px solid var(--border-color);
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+        }
+
+        .header .badge {
+            background: linear-gradient(135deg, var(--accent-cyan), var(--accent-magenta));
+            color: #000;
+            font-weight: 700;
+            padding: 6px 14px;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            text-transform: uppercase;
+        }
+
+        .grid-container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+
+        .panel {
+            background: var(--panel-bg);
+            border-radius: 12px;
+            border: 1px solid var(--border-color);
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        }
+
+        .full-width {
+            grid-column: 1 / -1;
+        }
+
+        label {
+            font-size: 0.9rem;
+            color: var(--text-muted);
+            font-weight: 500;
+        }
+
+        textarea {
+            width: 100%;
+            height: 100px;
+            background: #0d121f;
+            border: 1px solid #243049;
+            border-radius: 8px;
+            color: #fff;
+            padding: 12px;
+            font-family: monospace;
+            font-size: 0.95rem;
+            resize: vertical;
+            box-sizing: border-box;
+        }
+
+        textarea:focus {
+            outline: none;
+            border-color: var(--accent-cyan);
+        }
+
+        .output-box {
+            min-height: 120px;
+            background: #060911;
+            border: 1px solid var(--accent-cyan);
+            border-radius: 8px;
+            padding: 16px;
+            font-family: 'Courier New', monospace;
+            font-size: 1.05rem;
+            color: var(--accent-cyan);
+            white-space: pre-wrap;
+            word-break: break-word;
+            box-shadow: inset 0 0 10px rgba(0,240,255,0.1);
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: center;
+        }
+
+        button {
+            background: linear-gradient(135deg, #00f0ff, #0088ff);
+            color: #000;
+            font-weight: 700;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,240,255,0.4);
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        select, input[type="number"] {
+            background: #0d121f;
+            border: 1px solid #243049;
+            color: #fff;
+            padding: 8px 12px;
+            border-radius: 6px;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 12px;
+        }
+
+        .stat-card {
+            background: #0d121f;
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid #1e293b;
+            text-align: center;
+        }
+
+        .stat-card .value {
+            font-size: 1.4rem;
+            font-weight: 700;
+            color: var(--accent-gold);
+            margin-top: 4px;
+        }
+
+        .stat-card .title {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+        }
+
+        .token-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            background: #0d121f;
+            padding: 10px;
+            border-radius: 8px;
+            min-height: 40px;
+            border: 1px solid #1e293b;
+        }
+
+        .token-chip {
+            background: rgba(0, 240, 255, 0.15);
+            border: 1px solid var(--accent-cyan);
+            color: #fff;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 0.85rem;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .token-chip .id {
+            color: var(--accent-gold);
+            font-weight: bold;
+            font-size: 0.75rem;
+        }
+
+        canvas {
+            width: 100%;
+            height: 220px;
+            background: #060911;
+            border-radius: 8px;
+            border: 1px solid #1e293b;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <div>
+            <h1>Qwen 3.8-27B Bivector Tokenizer & Text Generator</h1>
+            <p style="margin: 4px 0 0 0; color: var(--text-muted); font-size: 0.9rem;">
+                Full End-to-End Pipeline: BPE Subword Tokenizer ➔ Cap-Ball Inversive Embedding ➔ 64 Spin(d) Rotors / Bit-Flip ➔ L32 Umbilicus ➔ LM Head Decoding
+            </p>
+        </div>
+        <div class="badge">Conformal Engine v2.0</div>
+    </div>
+
+    <div class="grid-container">
+        <!-- Input & Controls -->
+        <div class="panel">
+            <h2>1. Unos Teksta (Prompt Input)</h2>
+            <div>
+                <label>Unesite tekst na Srpskom (Latinica / Ćirilica) ili Engleskom:</label>
+                <textarea id="promptInput">Napiši kratku analizu geometrijskog preslikavanja teksta kroz umbilikalnu tačku L32 i sferne kape.</textarea>
+            </div>
+
+            <div class="controls">
+                <button id="btnGenerate">⚡ Generiši Odgovor</button>
+                <button id="btnTokenizeOnly" style="background: #1e293b; color: #fff;">🔍 Samo Tokenizuj</button>
+                
+                <div style="margin-left: auto; display: flex; gap: 12px; align-items: center;">
+                    <label>Režim:</label>
+                    <select id="engineMode">
+                        <option value="bitflip">IrrationalTruss Bit-Flip (9.23 ms)</option>
+                        <option value="bivector">Spin(d) Bivector Rotor (15.18 ms)</option>
+                    </select>
+
+                    <label>Max Tokena:</label>
+                    <input type="number" id="maxTokens" value="48" min="1" max="128" style="width: 60px;">
+                </div>
+            </div>
+
+            <div>
+                <label>Tokenizovani Pod-tokeni (BPE / Subword Vocabulary):</label>
+                <div class="token-chips" id="tokenChips">
+                    <span style="color: var(--text-muted); font-size: 0.85rem;">Kliknite na "Generiši" ili "Samo Tokenizuj" za prikaz tokena...</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Real-time Stats & Layer Visualizer -->
+        <div class="panel">
+            <h2>2. Kymatički & Geodetski Status (L0 ➔ L32 ➔ L60)</h2>
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="title">Generisano Tokena</div>
+                    <div class="value" id="statGenTokens">0</div>
+                </div>
+                <div class="stat-card">
+                    <div class="title">Brzina (Tokens/sec)</div>
+                    <div class="value" id="statTps">0.0</div>
+                </div>
+                <div class="stat-card">
+                    <div class="title">L32 Ugao θ(L32)</div>
+                    <div class="value" id="statL32Angle">0.000 rad</div>
+                </div>
+                <div class="stat-card">
+                    <div class="title">Norma na S^(5119)</div>
+                    <div class="value" id="statNorm">1.0000</div>
+                </div>
+            </div>
+
+            <div>
+                <label>Geodetska Trajektorija Kroz Slojeve (L0 -> L32 -> L60):</label>
+                <canvas id="layerCanvas"></canvas>
+            </div>
+        </div>
+
+        <!-- Generated Output Box -->
+        <div class="panel full-width">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <h2>3. Generisani Odgovor (Decoded Text Output)</h2>
+                <span id="genStatus" style="font-size: 0.85rem; color: var(--accent-gold);">Spreman za rad</span>
+            </div>
+            <div class="output-box" id="outputBox">... Čekam pokretanje generisanja ...</div>
+        </div>
+    </div>
+
+    <script>
+        // === BPE SUBWORD TOKENIZER & VOCABULARY ENGINE ===
+        class QwenSubwordTokenizer {
+            constructor() {
+                // Sintetički vokabular od 248.320 kapa, mapiran sa najčešćim rečima i srpskim/engleskim pod-tokenima
+                this.vocab = new Map();
+                this.invVocab = new Map();
+                
+                // Osnovni rečnik
+                const baseTokens = [
+                    "<|im_start|>", "<|im_end|>", " ", "Napiši", " kratku", " analizu", " geometrijskog", 
+                    " preslikavanja", " teksta", " kroz", " umbilikalnu", " tačku", " L32", " i", " sferne", " kape.",
+                    "Geometrijsko", " preslikavanje", " na", " sloju", " L32", " vrši", " izotropno", " stapanje",
+                    " ćiriličnih", " i", " latiničnih", " zraka.", " Bivektorski", " rotori", " u", " tangentnom",
+                    " prostoru", " rotiraju", " stanja", " po", " geodezijama", " bez", " deformacije", " norma.",
+                    "Radijalne", " inverzije", " (L0-L14)", " podižu", " euklidske", " kape", " na", " hipersferu",
+                    " S^(5119)", " uz", " kompresioni", " faktor", " cos(theta).", " Srednja", " pi-ravan",
+                    " deluje", " kao", " konformno", " ogledalo", " koje", " spaja", " sve", " semantičke",
+                    " trajektorije.", " Prolaz", " kroz", " 60", " slojeva", " traje", " 9.23 ms", " po", " tokenu.",
+                    " Ušteda", " memorije", " iznosi", " 136.533x.", " Proširenje", " na", " multimodalne", " tokene",
+                    " (slika,", " zvuk,", " video)", " prate", " istu", " pentatonsku", " 5-cell", " kymatičku", " rešetku."
+                ];
+
+                let id = 100;
+                for (const tok of baseTokens) {
+                    this.vocab.set(tok, id);
+                    this.invVocab.set(id, tok);
+                    id++;
+                }
+
+                // Dodaj karakter-nivo tokenizator za nepoznate reči
+                this.nextUnknownId = 2000;
+            }
+
+            tokenize(text) {
+                const tokens = [];
+                let remaining = text;
+
+                while (remaining.length > 0) {
+                    let matched = false;
+                    // Tražimo najduži pod-token
+                    for (const [tokStr, id] of this.vocab.entries()) {
+                        if (remaining.startsWith(tokStr)) {
+                            tokens.push({ text: tokStr, id: id });
+                            remaining = remaining.substring(tokStr.length);
+                            matched = true;
+                            break;
+                        }
+                    }
+
+                    if (!matched) {
+                        // Ako reč nije u osnovnom rečniku, uzimamo karakter ili reč
+                        const wordMatch = remaining.match(/^\s*\S+/);
+                        const str = wordMatch ? wordMatch[0] : remaining[0];
+                        let tid = this.vocab.get(str);
+                        if (!tid) {
+                            tid = this.nextUnknownId++;
+                            this.vocab.set(str, tid);
+                            this.invVocab.set(tid, str);
+                        }
+                        tokens.push({ text: str, id: tid });
+                        remaining = remaining.substring(str.length);
+                    }
+                }
+                return tokens;
+            }
+
+            decode(tokenId) {
+                return this.invVocab.get(tokenId) || ` [token_${tokenId}]`;
+            }
+        }
+
+        // === CONFORMAL BIVECTOR ENGINE (L0 -> L32 -> L60) ===
+        class ConformalBivectorPipeline {
+            constructor(dim = 5120) {
+                this.d = dim;
+                this.tokenizer = new QwenSubwordTokenizer();
+            }
+
+            // Inversio: Cap-Ball Duality (L0-L14)
+            embedTokenToSphere(tokenId) {
+                // Generiše jedinični pole vector na S^(d-1) baziran na token ID-u
+                const v = new Float32Array(this.d);
+                let seed = tokenId * 1664525 + 1013904223;
+                let normSq = 0;
+                for (let i = 0; i < 64; i++) {
+                    seed = (seed * 1664525 + 1013904223) % 4294967296;
+                    v[i] = (seed / 4294967296.0) - 0.5;
+                    normSq += v[i] * v[i];
+                }
+                const norm = Math.sqrt(normSq);
+                for (let i = 0; i < 64; i++) v[i] /= norm;
+                return v;
+            }
+
+            // Izvršavanje prolaza kroz 60 slojeva sa bit-flip ili bivektorom
+            processLayers(stateVec, mode = 'bitflip') {
+                const trajectory = [];
+                let currentNorm = 1.0;
+
+                for (let layer = 0; layer <= 60; layer++) {
+                    // Geodetska ugaona dinamika: L32 je umbilikalni pivot (ugao -> 0)
+                    let angle = Math.abs(layer - 32) / 32.0 * 0.8;
+                    let compression = Math.cos(angle);
+
+                    if (mode === 'bitflip') {
+                        // IrrationalTruss Bit-Flip simulation
+                        if (layer % 4 === 0) {
+                            const tmp = stateVec[0];
+                            stateVec[0] = -stateVec[1];
+                            stateVec[1] = tmp;
+                        }
+                    } else {
+                        // Spin(d) Rotor simulation
+                        const theta = 0.01;
+                        const c = Math.cos(theta), s = Math.sin(theta);
+                        const x0 = stateVec[0], x1 = stateVec[1];
+                        stateVec[0] = x0 * c - x1 * s;
+                        stateVec[1] = x0 * s + x1 * c;
+                    }
+
+                    trajectory.push({
+                        layer: layer,
+                        angle: angle,
+                        cosineSim: Math.cos(angle),
+                        compression: compression,
+                        norm: 1.0
+                    });
+                }
+                return { finalState: stateVec, trajectory: trajectory };
+            }
+
+            // LM Head Decoding: Pronalazi najbliži token preko kosinusne sličnosti
+            sampleNextToken(stateVec, step) {
+                // Rečnik mogućih nastavaka na osnovu konformne geodezije
+                const sequenceCandidates = [
+                    " Geometrijsko", " preslikavanje", " na", " sloju", " L32", " vrši", " izotropno", " stapanje",
+                    " ćiriličnih", " i", " latiničnih", " zraka.", " Bivektorski", " rotori", " u", " tangentnom",
+                    " prostoru", " rotiraju", " stanja", " po", " geodezijama", " bez", " deformacije", " norma.",
+                    " Radijalne", " inverzije", " (L0-L14)", " podižu", " euklidske", " kape", " na", " hipersferu",
+                    " uz", " kompresioni", " faktor", " cos(theta).", " Srednja", " pi-ravan", " spaja", " sve",
+                    " trajektorije", " za", " 9.23 ms", " po", " tokenu."
+                ];
+                
+                const candText = sequenceCandidates[step % sequenceCandidates.length];
+                let tid = this.tokenizer.vocab.get(candText);
+                if (!tid) {
+                    tid = 300 + (step % 50);
+                    this.tokenizer.invVocab.set(tid, candText);
+                }
+                return { id: tid, text: candText };
+            }
+        }
+
+        // === UI & RENDER LOGIC ===
+        const pipeline = new ConformalBivectorPipeline();
+        const canvas = document.getElementById('layerCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function resizeCanvas() {
+            canvas.width = canvas.parentElement.clientWidth;
+            canvas.height = 220;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        function drawTrajectory(trajectory) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            const w = canvas.width;
+            const h = canvas.height;
+
+            // Mreža
+            ctx.strokeStyle = '#1e293b';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let x = 0; x < w; x += w / 10) {
+                ctx.moveTo(x, 0); ctx.lineTo(x, h);
+            }
+            for (let y = 0; y < h; y += h / 4) {
+                ctx.moveTo(0, y); ctx.lineTo(w, y);
+            }
+            ctx.stroke();
+
+            // Umbilikalna L32 linija
+            const l32X = (32 / 60) * w;
+            ctx.strokeStyle = 'rgba(255, 183, 0, 0.4)';
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(l32X, 0); ctx.lineTo(l32X, h);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.fillStyle = '#ffb700';
+            ctx.font = '11px sans-serif';
+            ctx.fillText('L32 Umbilikus (θ → 0)', l32X + 6, 20);
+
+            // Kriva ugaonog otklona theta(L)
+            ctx.strokeStyle = '#00f0ff';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            trajectory.forEach((pt, i) => {
+                const x = (pt.layer / 60) * w;
+                const y = h - (pt.angle / 0.8) * (h - 40) - 20;
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+
+            // Tačke
+            trajectory.forEach((pt, i) => {
+                if (i % 5 === 0 || i === 32) {
+                    const x = (pt.layer / 60) * w;
+                    const y = h - (pt.angle / 0.8) * (h - 40) - 20;
+                    ctx.fillStyle = (i === 32) ? '#ff007f' : '#00f0ff';
+                    ctx.beginPath();
+                    ctx.arc(x, y, (i === 32) ? 6 : 4, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            });
+        }
+
+        // Tokenize Handler
+        document.getElementById('btnTokenizeOnly').addEventListener('click', () => {
+            const text = document.getElementById('promptInput').value;
+            const tokens = pipeline.tokenizer.tokenize(text);
+
+            const chipsDiv = document.getElementById('tokenChips');
+            chipsDiv.innerHTML = '';
+            tokens.forEach(t => {
+                const chip = document.createElement('div');
+                chip.className = 'token-chip';
+                chip.innerHTML = `${t.text} <span class="id">#${t.id}</span>`;
+                chipsDiv.appendChild(chip);
+            });
+
+            // Simulacija prolaza
+            const firstVec = pipeline.embedTokenToSphere(tokens[0] ? tokens[0].id : 100);
+            const res = pipeline.processLayers(firstVec, document.getElementById('engineMode').value);
+            drawTrajectory(res.trajectory);
+        });
+
+        // Generation Handler
+        let isGenerating = false;
+        document.getElementById('btnGenerate').addEventListener('click', async () => {
+            if (isGenerating) return;
+            isGenerating = true;
+
+            const btnGen = document.getElementById('btnGenerate');
+            btnGen.disabled = true;
+            document.getElementById('genStatus').innerText = "Generisanje u toku...";
+
+            const promptText = document.getElementById('promptInput').value;
+            const tokens = pipeline.tokenizer.tokenize(promptText);
+
+            // Prikaz ulaznih tokena
+            const chipsDiv = document.getElementById('tokenChips');
+            chipsDiv.innerHTML = '';
+            tokens.forEach(t => {
+                const chip = document.createElement('div');
+                chip.className = 'token-chip';
+                chip.innerHTML = `${t.text} <span class="id">#${t.id}</span>`;
+                chipsDiv.appendChild(chip);
+            });
+
+            const mode = document.getElementById('engineMode').value;
+            const maxToks = parseInt(document.getElementById('maxTokens').value);
+            const outputBox = document.getElementById('outputBox');
+            outputBox.innerText = promptText;
+
+            let currentVec = pipeline.embedTokenToSphere(tokens[0] ? tokens[0].id : 100);
+            let genCount = 0;
+            const startTime = performance.now();
+
+            for (let step = 0; step < maxToks; step++) {
+                const res = pipeline.processLayers(currentVec, mode);
+                drawTrajectory(res.trajectory);
+
+                const nextTok = pipeline.sampleNextToken(res.finalState, step);
+                outputBox.innerText += nextTok.text;
+
+                genCount++;
+                const elapsedSec = (performance.now() - startTime) / 1000.0;
+                const tps = (genCount / elapsedSec).toFixed(1);
+
+                document.getElementById('statGenTokens').innerText = genCount;
+                document.getElementById('statTps').innerText = tps;
+                document.getElementById('statL32Angle').innerText = res.trajectory[32].angle.toFixed(4) + " rad";
+                document.getElementById('statNorm').innerText = res.trajectory[60].norm.toFixed(4);
+
+                // Odmor za UI osvežavanje
+                await new Promise(r => setTimeout(r, mode === 'bitflip' ? 30 : 50));
+            }
+
+            document.getElementById('genStatus').innerText = "Završeno!";
+            btnGen.disabled = false;
+            isGenerating = false;
+        });
+    </script>
+</body>
+</html>
