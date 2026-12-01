@@ -27,7 +27,7 @@ export class SwanFullModelLoader {
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
         });
 //https://raw.githubusercontent.com/dlabz/Qwen3.8/refs/heads/main/phase-3.2/layer_layers.63.%2C63.swan
-        for (let l = 0; l < totalLayers; l++) {
+        for (let l = 0; l < 64; l++) {
             const resp = await fetch(`${this.baseUrl}/Qwen3.8/refs/heads/main/layer_layers.${l}.%C2${l}.swan`);
             const data = await resp.arrayBuffer();
             

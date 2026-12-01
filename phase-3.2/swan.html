@@ -419,7 +419,7 @@
                 const layerByteSize = 64 * 16; // 64 ravni * 16B
                 for (let l = 0; l < this.totalLayers; l++) {
                     const layerStr = String(l).padStart(2, '0');
-                    const filename = `layer_${layerStr}.swan`;
+                    const filename = `layer_layers.${String(l)}.%2C${String(l)}.swan`;
                     try {
                         const layerBuffer = await this.fetchSwanFile(filename);
                         count++;
@@ -454,7 +454,8 @@
             const span = document.createElement('span');
             span.className = 'shard-badge';
             span.id = `badge-layer-${l}`;
-            span.innerText = `layer_${String(l).padStart(2, '0')}.swan`;
+            //https://dlabz.github.io/Qwen3.8/phase-3.2/layer_layers.0.%2C0.swan
+            span.innerText = `layer_layers.${String(l)}.%2C${String(l)}.swan`;
             badgeContainer.appendChild(span);
         }
 
@@ -526,11 +527,13 @@
 
             for (const f of files) {
                 if (f.name.endsWith('.swan')) {
+                    console.log({f})
                     const buf = await f.arrayBuffer();
                     loadedCount++;
                     updateProgress(loadedCount, totalCount, f.name);
 
                     if (f.name.startsWith('layer_') && device && gpuPlanesBuffer) {
+                        //layer_layers.0.,0.swan
                         const lNum = parseInt(f.name.replace('layer_', '').replace('.swan', ''));
                         if (!isNaN(lNum)) {
                             const bivectorData = new Float32Array(buf, 12, 64 * 4);
@@ -595,19 +598,13 @@
         document.getElementById('btnGenerate').addEventListener('click', async () => {
             const prompt = document.getElementById('promptInput').value.trim();
             const outputBox = document.getElementById('outputBox');
-            outputBox.innerText = prompt + "
-
-";
+            outputBox.innerText = prompt + `\r\n`;
 
             document.getElementById('btnGenerate').disabled = true;
             document.getElementById('genStatus').innerText = "Generisanje...";
 
-            let responseText = "";
-            if (prompt.toLowerCase().includes("svetozarevo")) {
-                responseText = "Grad koji se nekada zvao Svetozarevo jeste Jagodina (naziv Svetozarevo nosio je u periodu od 1946. do 1992. godine, po Svetozaru Markoviću).";
-            } else {
-                responseText = "Geometrijsko preslikavanje kroz bivektorske rotore uspešno je konvergiralo na sloju L32 uz očuvanje unitarne norme na S^(5119).";
-            }
+            let responseText = ``;
+
 
             const words = responseText.split(' ');
             let genTokens = 0;
