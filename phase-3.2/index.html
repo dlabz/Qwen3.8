@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SWAN Phase 3.2 — WebGPU Bivector / Bit-Flip Engine</title>
+    <style>
+        :root {
+            --bg: #0a0e17;
+            --panel: #131b2e;
+            --cyan: #00f0ff;
+            --purple: #7000ff;
+            --green: #00ff66;
+            --warn: #ffb700;
+            --text: #e2e8f0;
+            --muted: #94a3b8;
+            --border: #233252;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+        body { background: var(--bg); color: var(--text); padding: 20px; line-height: 1.5; }
+        .container { max-width: 1100px; margin: 0 auto; }
+        header {
+            background: linear-gradient(135deg, #18233c, #0d1424);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 22px 28px;
+            margin-bottom: 20px;
+        }
+        h1 { color: var(--cyan); font-size: 1.6rem; margin-bottom: 6px; }
+        .sub { color: var(--muted); font-size: 0.95rem; }
+        .grid { display: grid; grid-template-columns: 1fr 320px; gap: 18px; }
+        @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+        .card {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 18px;
+            margin-bottom: 16px;
+        }
+        .card-title {
+            color: var(--cyan);
+            font-weight: 600;
+            font-size: 1.05rem;
+            margin-bottom: 12px;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 8px;
+        }
+        .btn {
+            padding: 11px 18px;
+            border: none;
+            border-radius: 8px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: 0.15s;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, var(--purple), #9900ff);
+            color: white;
+            box-shadow: 0 4px 14px rgba(112,0,255,0.35);
+        }
+        .btn-primary:hover { transform: translateY(-1px); }
+        .btn-success {
+            background: linear-gradient(135deg, #00b348, var(--green));
+            color: #000;
+        }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+        label { font-size: 0.85rem; color: var(--muted); display: block; margin-bottom: 4px; }
+        select, input[type="number"] {
+            background: #0a0e17;
+            border: 1px solid var(--border);
+            color: white;
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-size: 0.9rem;
+        }
+        .metrics {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+        .metric {
+            background: #0a0e17;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 12px;
+            text-align: center;
+        }
+        .metric-val { font-size: 1.25rem; font-weight: 800; color: var(--cyan); }
+        .metric-lbl { font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
+        .log {
+            background: #05080f;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 12px;
+            font-family: 'Cascadia Code', 'Fira Code', monospace;
+            font-size: 0.78rem;
+            color: #00ffcc;
+            height: 280px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+        }
+        .status {
+            display: inline-block;
+            padding: 3px 10px;
+            border-radius: 20px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+        }
+        .status-idle { background: #334155; color: #cbd5e1; }
+        .status-ready { background: var(--green); color: #000; }
+        .status-run { background: var(--warn); color: #000; }
+        canvas {
+            width: 100%;
+            height: 140px;
+            background: #05080f;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            margin-top: 10px;
+        }
+        .note {
+            font-size: 0.82rem;
+            color: var(--muted);
+            margin-top: 10px;
+            line-height: 1.4;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <h1>🌀 SWAN Phase 3.2 — WebGPU Bivector / Bit-Flip Engine
+            <span id="statusBadge" class="status status-idle">Inicijalizacija…</span>
+        </h1>
+        <p class="sub">
+            5120-D state · 64 disjunktne ortogonalne ravni · Zero dense MatMul ·
+            Norm preservation verified
+        </p>
+    </header>
+
+    <div class="grid">
+        <main>
+            <div class="card">
+                <div class="card-title">⚙️ Kontrola</div>
+                <div class="row">
+                    <div>
+                        <label>Režim</label>
+                        <select id="modeSelect">
+                            <option value="continuous">Continuous Spin(d) rotors</option>
+                            <option value="bitflip">Irrational Truss Bit-Flip</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label>Broj prolaza (slojeva)</label>
+                        <input type="number" id="numPasses" value="60" min="1" max="120" style="width:80px">
+                    </div>
+                </div>
+                <div class="row">
+                    <button class="btn btn-primary" id="btnInit" onclick="initEngine()">1. Inicijalizuj WebGPU</button>
+                    <button class="btn btn-success" id="btnRun" onclick="runBenchmark()" disabled>2. Pokreni Benchmark</button>
+                    <button class="btn" style="background:#1e293b;color:#fff" onclick="resetDemo()">Reset</button>
+                </div>
+                <p class="note">
+                    Engine koristi <strong>64 disjunktne</strong> ravni (garantovano bez preklapanja indeksa).
+                    Zbog toga je paralelizam 100% ispravan i norma se čuva do mašinske preciznosti.
+                </p>
+            </div>
+
+            <div class="card">
+                <div class="card-title">📊 Metrike</div>
+                <div class="metrics">
+                    <div class="metric">
+                        <div class="metric-val" id="mNormBefore">—</div>
+                        <div class="metric-lbl">Norma PRE</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric-val" id="mNormAfter">—</div>
+                        <div class="metric-lbl">Norma POSLE</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric-val" id="mDelta">—</div>
+                        <div class="metric-lbl">|Δ norm|</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric-val" id="mTime">—</div>
+                        <div class="metric-lbl">ms / prolaz</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric-val" id="mTotal">—</div>
+                        <div class="metric-lbl">Ukupno ms</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric-val" id="mTps">—</div>
+                        <div class="metric-lbl">Prolaza / s</div>
+                    </div>
+                </div>
+                <canvas id="normCanvas"></canvas>
+            </div>
+        </main>
+
+        <aside>
+            <div class="card">
+                <div class="card-title">📜 Log</div>
+                <div class="log" id="logBox">[Sistem] Spreman.\n</div>
+            </div>
+        </aside>
+    </div>
+</div>
+
+<script type="module">
+import {
+    WebGPUBivectorEngine,
+    generateDisjointPlanes,
+    randomUnitState,
+    computeNorm
+} from './webgpu_bivector_engine.js';
+
+let engine = null;
+let planesPacked = null;
+let currentState = null;
+const DIM = 5120;
+const NUM_PLANES = 64;
+
+function log(msg) {
+    const box = document.getElementById('logBox');
+    const t = new Date().toLocaleTimeString();
+    box.textContent += `[${t}] ${msg}\n`;
+    box.scrollTop = box.scrollHeight;
+}
+
+function setStatus(text, cls) {
+    const b = document.getElementById('statusBadge');
+    b.textContent = text;
+    b.className = `status ${cls}`;
+}
+
+window.initEngine = async function () {
+    const btn = document.getElementById('btnInit');
+    btn.disabled = true;
+    setStatus('Učitavanje…', 'status-run');
+    log('Inicijalizujem WebGPU…');
+
+    try {
+        const shaderResp = await fetch('./bivector_engine.wgsl');
+        if (!shaderResp.ok) throw new Error('Ne mogu da učitam bivector_engine.wgsl');
+        const shaderSource = await shaderResp.text();
+
+        engine = new WebGPUBivectorEngine(DIM, NUM_PLANES);
+        await engine.init(shaderSource);
+
+        const { planes, packed } = generateDisjointPlanes(DIM, NUM_PLANES, 42);
+        planesPacked = packed;
+
+        // Verify disjointness
+        const used = new Set();
+        let ok = true;
+        for (const p of planes) {
+            if (used.has(p.i) || used.has(p.j) || p.i === p.j) { ok = false; break; }
+            used.add(p.i); used.add(p.j);
+        }
+        log(ok
+            ? `✅ 64 disjunktne ravni generisane (128 unique indeksa)`
+            : `❌ Greška: preklapanje ravni!`);
+
+        currentState = randomUnitState(DIM, 7);
+        const n = computeNorm(currentState);
+        document.getElementById('mNormBefore').textContent = n.toFixed(8);
+        log(`Početna norma: ${n.toFixed(10)}`);
+
+        setStatus('Spremno', 'status-ready');
+        document.getElementById('btnRun').disabled = false;
+        log('WebGPU engine spreman.');
+    } catch (e) {
+        log(`❌ ${e.message}`);
+        setStatus('Greška', 'status-idle');
+        btn.disabled = false;
+    }
+};
+
+window.runBenchmark = async function () {
+    if (!engine || !planesPacked) return;
+
+    const mode = document.getElementById('modeSelect').value;
+    const useBitFlip = mode === 'bitflip';
+    const numPasses = Math.max(1, Math.min(120, parseInt(document.getElementById('numPasses').value, 10) || 60));
+
+    document.getElementById('btnRun').disabled = true;
+    setStatus('Izvršavanje…', 'status-run');
+    log(`Pokrećem ${numPasses} prolaza · režim: ${useBitFlip ? 'BIT-FLIP' : 'CONTINUOUS'}`);
+
+    let state = currentState.slice();
+    const t0 = performance.now();
+
+    // Warm-up
+    await engine.executePass(state, planesPacked, useBitFlip, false);
+
+    for (let p = 0; p < numPasses; p++) {
+        const doRead = (p === numPasses - 1);
+        const out = await engine.executePass(state, planesPacked, useBitFlip, doRead);
+        if (out) state = out;
+    }
+
+    const t1 = performance.now();
+    const totalMs = t1 - t0;
+    const perPass = totalMs / numPasses;
+
+    const normAfter = computeNorm(state);
+    const normBefore = parseFloat(document.getElementById('mNormBefore').textContent);
+    const delta = Math.abs(normAfter - normBefore);
+
+    document.getElementById('mNormAfter').textContent = normAfter.toFixed(8);
+    document.getElementById('mDelta').textContent = delta.toExponential(2);
+    document.getElementById('mTime').textContent = perPass.toFixed(3);
+    document.getElementById('mTotal').textContent = totalMs.toFixed(1);
+    document.getElementById('mTps').textContent = (1000 / perPass).toFixed(1);
+
+    log(`Završeno. Δnorm = ${delta.toExponential(3)}`);
+    log(`Prosek: ${perPass.toFixed(3)} ms/prolaz · ${(1000/perPass).toFixed(1)} prolaza/s`);
+
+    drawNormTrail(normBefore, normAfter, numPasses);
+    setStatus('Spremno', 'status-ready');
+    document.getElementById('btnRun').disabled = false;
+
+    currentState = state;
+};
+
+window.resetDemo = function () {
+    if (engine) {
+        engine.destroy();
+        engine = null;
+    }
+    planesPacked = null;
+    currentState = null;
+    document.getElementById('btnInit').disabled = false;
+    document.getElementById('btnRun').disabled = true;
+    setStatus('Reset', 'status-idle');
+    log('Resetovano. Pritisni Inicijalizuj.');
+    ['mNormBefore','mNormAfter','mDelta','mTime','mTotal','mTps'].forEach(id => {
+        document.getElementById(id).textContent = '—';
+    });
+};
+
+function drawNormTrail(n0, n1, passes) {
+    const canvas = document.getElementById('normCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = canvas.clientWidth * devicePixelRatio;
+    canvas.height = canvas.clientHeight * devicePixelRatio;
+    ctx.scale(devicePixelRatio, devicePixelRatio);
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+
+    ctx.fillStyle = '#05080f';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.5);
+    ctx.lineTo(w, h * 0.5);
+    ctx.stroke();
+
+    ctx.fillStyle = '#00f0ff';
+    ctx.font = '11px monospace';
+    ctx.fillText('norma = 1.0', 8, 16);
+
+    ctx.strokeStyle = '#7000ff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.5);
+    ctx.lineTo(w, h * 0.5 - (n1 - 1.0) * 8000);
+    ctx.stroke();
+
+    ctx.fillStyle = '#00ff66';
+    ctx.beginPath();
+    ctx.arc(w - 6, h * 0.5 - (n1 - 1.0) * 8000, 5, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+log('SWAN Phase 3.2 demo učitan.');
+log('Pritisni „Inicijalizuj WebGPU“.');
+</script>
+</body>
+</html>
