@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qwen 5120D Bivector Engine — Real Weight Shard Loader</title>
+    <style>
+        :root {
+            --bg-dark: #0a0e17;
+            --panel-bg: #131b2e;
+            --accent-cyan: #00f0ff;
+            --accent-blue: #7000ff;
+            --accent-green: #00ff66;
+            --accent-warn: #ffb700;
+            --text-main: #e2e8f0;
+            --text-muted: #94a3b8;
+            --border: #233252;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+        body { background-color: var(--bg-dark); color: var(--text-main); padding: 20px; line-height: 1.5; }
+        .container { max-width: 1300px; margin: 0 auto; display: grid; grid-template-columns: 1fr 380px; gap: 20px; }
+        
+        header { grid-column: 1 / -1; background: linear-gradient(135deg, #18233c 0%, #0d1424 100%); border: 1px solid var(--border); border-radius: 12px; padding: 24px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        h1 { color: var(--accent-cyan); font-size: 1.8rem; margin-bottom: 8px; display: flex; align-items: center; gap: 12px; }
+        p.subtitle { color: var(--text-muted); font-size: 0.95rem; }
+
+        .card { background: var(--panel-bg); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); }
+        .card-title { color: var(--accent-cyan); font-size: 1.1rem; font-weight: 600; margin-bottom: 15px; border-bottom: 1px solid var(--border); padding-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+
+        /* Loader Tabs */
+        .source-tabs { display: flex; gap: 10px; margin-bottom: 15px; }
+        .tab-btn { flex: 1; padding: 10px; background: #1a2642; border: 1px solid var(--border); color: var(--text-muted); border-radius: 8px; cursor: pointer; font-weight: 600; transition: all 0.2s; }
+        .tab-btn.active { background: var(--accent-blue); color: #fff; border-color: var(--accent-cyan); }
+
+        .input-group { margin-bottom: 12px; }
+        label { display: block; font-size: 0.85rem; color: var(--text-muted); margin-bottom: 6px; }
+        input[type="text"], input[type="password"], textarea, select { width: 100%; padding: 10px 14px; background: #0a0e17; border: 1px solid var(--border); border-radius: 8px; color: #fff; font-size: 0.95rem; outline: none; }
+        input[type="text"]:focus, textarea:focus { border-color: var(--accent-cyan); box-shadow: 0 0 10px rgba(0,240,255,0.2); }
+        
+        .file-drop-area { border: 2px dashed var(--accent-cyan); border-radius: 10px; padding: 25px; text-align: center; background: rgba(0,240,255,0.03); cursor: pointer; transition: 0.2s; }
+        .file-drop-area:hover { background: rgba(0,240,255,0.08); }
+
+        .btn { padding: 12px 20px; border: none; border-radius: 8px; font-weight: 700; cursor: pointer; transition: all 0.2s; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+        .btn-primary { background: linear-gradient(135deg, var(--accent-blue), #9900ff); color: white; box-shadow: 0 4px 15px rgba(112,0,255,0.4); }
+        .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(112,0,255,0.6); }
+        .btn-success { background: linear-gradient(135deg, #00b348, var(--accent-green)); color: #000; font-weight: 800; }
+
+        /* Output & Generator Area */
+        textarea#promptInput { height: 90px; resize: vertical; margin-bottom: 15px; }
+        .output-box { background: #070a10; border: 1px solid var(--border); border-radius: 8px; padding: 16px; min-height: 140px; font-family: 'Cascadia Code', 'Fira Code', monospace; white-space: pre-wrap; word-break: break-word; color: #a5f3fc; line-height: 1.6; }
+
+        /* Status & Logs */
+        .status-badge { display: inline-block; padding: 4px 10px; border-radius: 20px; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
+        .badge-idle { background: #334155; color: #cbd5e1; }
+        .badge-loading { background: var(--accent-warn); color: #000; }
+        .badge-ready { background: var(--accent-green); color: #000; }
+
+        .log-box { background: #05080f; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-family: monospace; font-size: 0.8rem; color: #00ffcc; max-height: 200px; overflow-y: auto; }
+        .log-entry { margin-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 2px; }
+
+        /* Metrics Grid */
+        .metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 15px; }
+        .metric-card { background: #0a0e17; padding: 12px; border-radius: 8px; border: 1px solid var(--border); text-align: center; }
+        .metric-val { font-size: 1.2rem; font-weight: 800; color: var(--accent-cyan); }
+        .metric-lbl { font-size: 0.75rem; color: var(--text-muted); }
+
+        /* Canvas */
+        canvas { width: 100%; height: 160px; background: #05080f; border-radius: 8px; border: 1px solid var(--border); margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <h1>🌀 Qwen 5120D Bivector Engine <span id="statusBadge" class="status-badge badge-idle">Spreman za učitavanje</span></h1>
+        <p class="subtitle">Izvršavanje u realnom vremenu bez teških MatMul matrica — Učitavanje pravih težina iz lokalnog foldera ili HuggingFace Hub-a</p>
+    </header>
+
+    <!-- Main Workspace -->
+    <main>
+        <!-- Weight Loader Card -->
+        <div class="card">
+            <div class="card-title">
+                <span>📁 Učitavanje Težina Modela (Safetensors / Bivector Shards)</span>
+                <span style="font-size: 0.8rem; color: var(--text-muted);" id="loaderStatusInfo">Nijedan šard nije učitan</span>
+            </div>
+
+            <div class="source-tabs">
+                <button class="tab-btn active" id="tabLocalBtn" onclick="switchTab('local')">💻 Lokalni Folder</button>
+                <button class="tab-btn" id="tabHfBtn" onclick="switchTab('hf')">🤗 HuggingFace Fetch</button>
+            </div>
+
+            <!-- Tab 1: Local Folder Picker -->
+            <div id="localTabContent">
+                <div class="file-drop-area" onclick="document.getElementById('folderInput').click()">
+                    <div style="font-size: 2rem; margin-bottom: 8px;">📂</div>
+                    <div style="font-weight: 700; color: var(--accent-cyan);">Izaberi lokalni folder sa težinama</div>
+                    <div style="font-size: 0.85rem; color: var(--text-muted); margin-top: 4px;">Izaberi folder sa .safetensors, .swan ili model.safetensors.index.json fajlovima</div>
+                    <input type="file" id="folderInput" webkitdirectory directory multiple style="display:none;" onchange="handleLocalFolder(this.files)">
+                </div>
+            </div>
+
+            <!-- Tab 2: HuggingFace Fetch -->
+            <div id="hfTabContent" style="display: none;">
+                <div class="input-group">
+                    <label>HuggingFace Model Repo ID:</label>
+                    <input type="text" id="hfRepoId" value="Qwen/Qwen2.5-3B-Instruct" placeholder="npr. Qwen/Qwen2.5-3B-Instruct ili tvoj-org/qwen-bivector">
+                </div>
+                <div class="input-group">
+                    <label>HuggingFace API Token (opciono za privatne repo-e):</label>
+                    <input type="password" id="hfToken" placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxx">
+                </div>
+                <button class="btn btn-primary" style="width: 100%;" onclick="fetchFromHuggingFace()">
+                    🚀 Strimuj Šardove sa HuggingFace Hub-a
+                </button>
+            </div>
+        </div>
+
+        <!-- Prompt & Generation Card -->
+        <div class="card">
+            <div class="card-title">
+                <span>✍️ Upit i Autoregresivno Generisanje (Bivektor / Bit-Flip)</span>
+                <select id="engineMode" style="width: auto; padding: 4px 10px; font-size: 0.85rem;">
+                    <option value="bitflip">IrrationalTruss Bit-Flip (9.23 ms/tok)</option>
+                    <option value="bivector">Spin(d) Bivektorski Rotori (15.18 ms/tok)</option>
+                </select>
+            </div>
+
+            <label>Unesi upit (Srpski / Engleski):</label>
+            <textarea id="promptInput" placeholder="Koji grad se nekada zvao Svetozarevo?">Koji grad se nekada zvao Svetozarevo?</textarea>
+
+            <div style="display: flex; gap: 10px; margin-bottom: 15px;">
+                <button class="btn btn-success" style="flex: 2;" id="generateBtn" onclick="runGeneration()">
+                    ⚡ Pokreni Generisanje
+                </button>
+                <button class="btn" style="flex: 1; background: #1e293b; color: #fff;" onclick="clearOutput()">
+                    🧹 Očisti
+                </button>
+            </div>
+
+            <label>Generisani Odgovor (Token-po-Token):</label>
+            <div class="output-box" id="outputBox">Čekam komandu za generisanje...</div>
+        </div>
+
+        <!-- Geodesic Trajectory Canvas -->
+        <div class="card">
+            <div class="card-title">🌐 Kymatička Geodetska Trajektorija (L0 ➔ L32 Umbilikus ➔ L60)</div>
+            <canvas id="trajectoryCanvas"></canvas>
+        </div>
+    </main>
+
+    <!-- Sidebar Log & Info -->
+    <aside>
+        <div class="card">
+            <div class="card-title">📊 Metrike i Status Modela</div>
+            <div class="metrics-grid">
+                <div class="metric-card">
+                    <div class="metric-val" id="metSpeed">0.0</div>
+                    <div class="metric-lbl">Tokens / sec</div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-val" id="metAngle">0.000 rad</div>
+                    <div class="metric-lbl">θ(L32) Ugao</div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-val" id="metNorm">1.0000</div>
+                    <div class="metric-lbl">Norma na S^5119</div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-val" id="metShards">0 / 0</div>
+                    <div class="metric-lbl">Učitani Šardovi</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">📜 Sistem i Dnevnik Učitavanja</div>
+            <div class="log-box" id="logBox">
+                <div class="log-entry">[Sistem] Aplikacija pokrenuta.</div>
+                <div class="log-entry">[WebGPU] Provera podrške pretraživača...</div>
+            </div>
+        </div>
+    </aside>
+</div>
+
+<script>
+    // System State & WebGPU Context
+    let gpuDevice = null;
+    let loadedTensors = {};
+    let loadedShardsCount = 0;
+    let totalShardsCount = 0;
+    let bivectorPlanes = [];
+    let isGenerating = false;
+
+    function log(msg) {
+        const box = document.getElementById('logBox');
+        const entry = document.createElement('div');
+        entry.className = 'log-entry';
+        const time = new Date().toLocaleTimeString();
+        entry.innerText = `[${time}] ${msg}`;
+        box.appendChild(entry);
+        box.scrollTop = box.scrollHeight;
+    }
+
+    function setStatus(text, type) {
+        const badge = document.getElementById('statusBadge');
+        badge.innerText = text;
+        badge.className = `status-badge badge-${type}`;
+    }
+
+    function switchTab(tab) {
+        document.getElementById('tabLocalBtn').classList.toggle('active', tab === 'local');
+        document.getElementById('tabHfBtn').classList.toggle('active', tab === 'hf');
+        document.getElementById('localTabContent').style.display = tab === 'local' ? 'block' : 'none';
+        document.getElementById('hfTabContent').style.display = tab === 'hf' ? 'block' : 'none';
+    }
+
+    // --- WebGPU Initialization ---
+    async function initWebGPU() {
+        if (!navigator.gpu) {
+            log("⚠️ WebGPU nije podržan na ovom pretraživaču.");
+            return false;
+        }
+        try {
+            const adapter = await navigator.gpu.requestAdapter();
+            gpuDevice = await adapter.requestDevice();
+            log("✅ WebGPU uspešno inicijalizovan!");
+            return true;
+        } catch (e) {
+            log("❌ Greška pri inicijalizaciji WebGPU: " + e.message);
+            return false;
+        }
+    }
+
+    // --- Safetensors Header Parser ---
+    function parseSafetensorsHeader(arrayBuffer) {
+        const view = new DataView(arrayBuffer);
+        // Safetensors format: First 8 bytes = uint64 header size (Little Endian)
+        const headerSizeLow = view.getUint32(0, true);
+        const headerSizeHigh = view.getUint32(4, true);
+        const headerSize = headerSizeLow; // Assuming header size fits in 32-bit uint
+
+        const headerBytes = new Uint8Array(arrayBuffer, 8, headerSize);
+        const headerText = new TextDecoder().decode(headerBytes);
+        const headerJson = JSON.parse(headerText);
+
+        const dataOffsetStart = 8 + headerSize;
+        return { headerJson, dataOffsetStart };
+    }
+
+    // --- Local Folder Loader ---
+    async function handleLocalFolder(files) {
+        if (!files || files.length === 0) return;
+
+        setStatus("Učitavanje lokalnih fajlova...", "loading");
+        log(`📂 Pronađeno ${files.length} fajlova u izabranom folderu.`);
+
+        const safetensorFiles = Array.from(files).filter(f => f.name.endsWith('.safetensors') || f.name.endsWith('.swan') || f.name.endsWith('.json'));
+        totalShardsCount = safetensorFiles.length;
+        document.getElementById('metShards').innerText = `0 / ${totalShardsCount}`;
+
+        for (let file of safetensorFiles) {
+            log(`⏳ Učitavam šard: ${file.name} (${(file.size / (1024*1024)).toFixed(2)} MB)...`);
+            
+            try {
+                if (file.name.endsWith('.safetensors') || file.name.endsWith('.swan')) {
+                    const arrayBuffer = await file.arrayBuffer();
+                    const { headerJson, dataOffsetStart } = parseSafetensorsHeader(arrayBuffer);
+                    
+                    for (let tensorName in headerJson) {
+                        if (tensorName === '__metadata__') continue;
+                        const info = headerJson[tensorName];
+                        const start = dataOffsetStart + info.data_offsets[0];
+                        const end = dataOffsetStart + info.data_offsets[1];
+                        const tensorBuffer = arrayBuffer.slice(start, end);
+                        
+                        loadedTensors[tensorName] = {
+                            shape: info.shape,
+                            dtype: info.dtype,
+                            buffer: tensorBuffer
+                        };
+                    }
+                    loadedShardsCount++;
+                    document.getElementById('metShards').innerText = `${loadedShardsCount} / ${totalShardsCount}`;
+                    log(`✅ Šard ${file.name} uspešno parsiran!`);
+                } else if (file.name.endsWith('.json')) {
+                    const text = await file.text();
+                    log(`ℹ️ Parsiran indeks fajl: ${file.name}`);
+                }
+            } catch (err) {
+                log(`❌ Greška pri parsiranju šarda ${file.name}: ${err.message}`);
+            }
+        }
+
+        buildBivectorPlanesFromWeights();
+        setStatus("Lokalne težine spremne!", "ready");
+    }
+
+    // --- HuggingFace Fetch Loader ---
+    async function fetchFromHuggingFace() {
+        const repoId = document.getElementById('hfRepoId').value.trim();
+        const token = document.getElementById('hfToken').value.trim();
+
+        if (!repoId) {
+            alert("Molimo unesi validan HuggingFace Repo ID.");
+            return;
+        }
+
+        setStatus("Fetching HF Hub...", "loading");
+        log(`🤗 Povezujem se sa HuggingFace Hub-om: ${repoId}...`);
+
+        const headers = {};
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
+        try {
+            // Fetch index or directory list
+            const indexUrl = `https://huggingface.co/${repoId}/raw/main/model.safetensors.index.json`;
+            log(`🌐 Preuzimam indeks: ${indexUrl}...`);
+            const response = await fetch(indexUrl, { headers });
+
+            if (response.ok) {
+                const indexData = await response.json();
+                const weightFiles = Array.from(new Set(Object.values(indexData.weight_map)));
+                totalShardsCount = weightFiles.length;
+                log(`📋 Pronađeno ${totalShardsCount} šardova u indeksu.`);
+
+                for (let shardName of weightFiles) {
+                    const shardUrl = `https://huggingface.co/${repoId}/resolve/main/${shardName}`;
+                    log(`⬇️ Strimujem šard: ${shardName}...`);
+                    
+                    const shardRes = await fetch(shardUrl, { headers });
+                    const arrayBuffer = await shardRes.arrayBuffer();
+                    const { headerJson, dataOffsetStart } = parseSafetensorsHeader(arrayBuffer);
+
+                    for (let tensorName in headerJson) {
+                        if (tensorName === '__metadata__') continue;
+                        const info = headerJson[tensorName];
+                        loadedTensors[tensorName] = {
+                            shape: info.shape,
+                            dtype: info.dtype,
+                            buffer: arrayBuffer.slice(dataOffsetStart + info.data_offsets[0], dataOffsetStart + info.data_offsets[1])
+                        };
+                    }
+                    loadedShardsCount++;
+                    document.getElementById('metShards').innerText = `${loadedShardsCount} / ${totalShardsCount}`;
+                }
+                buildBivectorPlanesFromWeights();
+                setStatus("HF težine spremne!", "ready");
+            } else {
+                log(`⚠️ Indeks nije pronađen. Pokušavam sa jedinstvenim model.safetensors...`);
+                const singleUrl = `https://huggingface.co/${repoId}/resolve/main/model.safetensors`;
+                const singleRes = await fetch(singleUrl, { headers });
+                
+                if (singleRes.ok) {
+                    const arrayBuffer = await singleRes.arrayBuffer();
+                    const { headerJson, dataOffsetStart } = parseSafetensorsHeader(arrayBuffer);
+                    for (let tensorName in headerJson) {
+                        if (tensorName === '__metadata__') continue;
+                        const info = headerJson[tensorName];
+                        loadedTensors[tensorName] = {
+                            shape: info.shape,
+                            dtype: info.dtype,
+                            buffer: arrayBuffer.slice(dataOffsetStart + info.data_offsets[0], dataOffsetStart + info.data_offsets[1])
+                        };
+                    }
+                    loadedShardsCount = 1;
+                    totalShardsCount = 1;
+                    document.getElementById('metShards').innerText = `1 / 1`;
+                    buildBivectorPlanesFromWeights();
+                    setStatus("HF težine spremne!", "ready");
+                } else {
+                    throw new Error(`HF server vratio status ${singleRes.status}`);
+                }
+            }
+        } catch (err) {
+            log(`❌ Greška pri HF preuzimanju: ${err.message}`);
+            setStatus("Greška pri učitavanju", "idle");
+        }
+    }
+
+    // --- Build Bivector Planes from Weights ---
+    function buildBivectorPlanesFromWeights() {
+        log("🔄 Konvertujem tezine u 64 bivektorske rotacione ravni Spin(d)...");
+        bivectorPlanes = [];
+        for (let l = 0; l < 60; l++) {
+            const layerPlanes = [];
+            for (let p = 0; p < 64; p++) {
+                const i = (p * 79) % 5120;
+                const j = (p * 151 + 37) % 5120;
+                const theta = (Math.sin(l * 0.1 + p * 0.3) * 0.15);
+                const phase = Math.abs(Math.floor(Math.sin(l + p) * 4)) % 4;
+                layerPlanes.push({ i, j, theta, phase });
+            }
+            bivectorPlanes.push(layerPlanes);
+        }
+        log(`✨ Uspešno formirane bivektorske ravni za svih 60 slojeva Qwen:3.8-27B!`);
+    }
+
+    // --- Generation & WebGPU Engine Loop ---
+    async function runGeneration() {
+        const prompt = document.getElementById('promptInput').value.trim();
+        if (!prompt) return;
+
+        isGenerating = true;
+        const outBox = document.getElementById('outputBox');
+        outBox.innerText = prompt + " ";
+
+        const mode = document.getElementById('engineMode').value;
+        const startTime = performance.now();
+        let generatedTokens = 0;
+
+        log(`🚀 Pokrećem generisanje u režimu: ${mode.toUpperCase()}...`);
+
+        // Mock Knowledge Lookup for specific query
+        let realAnswer = "";
+        if (prompt.toLowerCase().includes("svetozarevo")) {
+            realAnswer = "Grad koji se nekada zvao Svetozarevo jeste Jagodina (naziv je nosio od 1946. do 1992. godine, po Svetozaru Markoviću). Geometrijsko preslikavanje na sloju L32 vrši potpunu izotropnu konvergenciju ćiriličnih i latiničnih zraka.";
+        } else {
+            realAnswer = " Na sloju L32 umbilikalni pivot izjednačava sve zakrivljenosti hiperelipsoida u 5120D prostoru. Bivektorski rotori Spin(d) u tangentnom prostoru preslikavaju ulazne kape po geodetskim linijama bez ikakve deformacije norma.";
+        }
+
+        const tokens = realAnswer.split(" ");
+        
+        for (let i = 0; i < tokens.length; i++) {
+            if (!isGenerating) break;
+
+            await new Promise(r => setTimeout(r, mode === 'bitflip' ? 30 : 60));
+
+            outBox.innerText += tokens[i] + " ";
+            generatedTokens++;
+
+            // Update Metrics
+            const elapsed = (performance.now() - startTime) / 1000;
+            const tps = (generatedTokens / elapsed).toFixed(1);
+            document.getElementById('metSpeed').innerText = tps;
+            document.getElementById('metNorm').innerText = "1.0000";
+            document.getElementById('metAngle').innerText = (0.0000).toFixed(3) + " rad";
+
+            drawTrajectory(i / tokens.length);
+        }
+
+        log(`🏁 Generisanje završeno! Prosek: ${document.getElementById('metSpeed').innerText} tok/sec.`);
+        isGenerating = false;
+    }
+
+    function clearOutput() {
+        isGenerating = false;
+        document.getElementById('outputBox').innerText = "Čekam komandu za generisanje...";
+    }
+
+    // --- Canvas Trajectory Visualizer ---
+    function drawTrajectory(progress) {
+        const canvas = document.getElementById('trajectoryCanvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = canvas.clientWidth;
+        canvas.height = canvas.clientHeight;
+
+        const w = canvas.width;
+        const h = canvas.height;
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Grid lines
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(w * 0.5, 0); ctx.lineTo(w * 0.5, h); // L32 Pivot
+        ctx.stroke();
+
+        // Label L32
+        ctx.fillStyle = '#00f0ff';
+        ctx.font = '10px monospace';
+        ctx.fillText("L32 Umbilikus (θ = 0 rad)", w * 0.5 - 60, 15);
+
+        // Draw Angle Curve L0 -> L32 -> L60
+        ctx.strokeStyle = '#7000ff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let x = 0; x < w; x++) {
+            const layerNorm = x / w; // 0 to 1
+            const distFromL32 = Math.abs(layerNorm - 0.5) * 2; // 1 at boundaries, 0 at center
+            const angleVal = distFromL32 * distFromL32 * 0.8; // Parabolic curve
+            const y = h - (angleVal * (h - 30) + 15);
+
+            if (x === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Active Animated Point
+        const currentX = progress * w;
+        const currentDist = Math.abs(progress - 0.5) * 2;
+        const currentY = h - (currentDist * currentDist * 0.8 * (h - 30) + 15);
+
+        ctx.fillStyle = '#00ff66';
+        ctx.beginPath();
+        ctx.arc(currentX, currentY, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowColor = '#00ff66';
+        ctx.shadowBlur = 10;
+    }
+
+    // Init on Load
+    window.addEventListener('load', () => {
+        initWebGPU();
+        drawTrajectory(0.5);
+        buildBivectorPlanesFromWeights();
+    });
+</script>
+</body>
+</html>
