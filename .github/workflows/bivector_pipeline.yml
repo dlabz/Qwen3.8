@@ -40,7 +40,7 @@ jobs:
 
       - name: Pokretanje stream_all_shards.js
         run: |
-          deno run -A stream_all_shards.js
+          deno run --no-config -A stream_all_shards.js
 
       - name: Upload .swan bivektorskih artefakata
         uses: actions/upload-artifact@v4
