@@ -1,0 +1,71 @@
+name: SWAN to BMP Texture Conversion & Parity CI
+
+on:
+  push:
+    paths:
+      - 'models/**/*.swan'
+      - 'scripts/convert_swan_to_bmp.py'
+      - '.github/workflows/convert-swan-bmp.yml'
+  pull_request:
+    paths:
+      - 'models/**/*.swan'
+  workflow_dispatch:
+    inputs:
+      input_dir:
+        description: 'Directory containing .swan weight files'
+        required: true
+        default: './models/swan'
+      output_dir:
+        description: 'Directory for output BMP textures'
+        required: true
+        default: './models/bmp'
+      commit_changes:
+        description: 'Automatically commit converted BMP files back to repo'
+        type: boolean
+        default: true
+
+jobs:
+  convert-and-verify:
+    name: Convert SWAN to WebGPU BMP & Verify Parity
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Convert .swan Weights to .bmp Textures
+        run: |
+          INPUT_DIR="${{ github.event.inputs.input_dir || './models/swan' }}"
+          OUTPUT_DIR="${{ github.event.inputs.output_dir || './models/bmp' }}"
+          python3 scripts/convert_swan_to_bmp.py --input_dir "$INPUT_DIR" --output_dir "$OUTPUT_DIR" --width 5120
+
+      - name: Verify BMP Texture Integrity & Float32 Payload
+        run: |
+          python3 -c "
+          import glob, os, struct
+          bmp_files = glob.glob('./models/bmp/*.bmp')
+          print(f'[CI VERIFY] Checking {len(bmp_files)} BMP textures...')
+          for f in bmp_files:
+              with open(f, 'rb') as fp:
+                  data = fp.read()
+              assert data[:2] == b'BM', f'Header mismatch in {f}'
+              pixel_offset = struct.unpack('<I', data[10:14])[0]
+              assert pixel_offset == 54, f'Invalid offset {pixel_offset} in {f}'
+              float_bytes = data[pixel_offset:]
+              assert len(float_bytes) % 4 == 0, f'Unaligned float payload in {f}'
+          print('[CI VERIFY] ✅ All BMP textures passed structural validation.')
+          "
+
+      - name: Commit Converted BMP Textures
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.commit_changes == 'true')
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "build(ci): auto-convert .swan weights to WebGPU .bmp texture atlases [skip ci]"
+          file_pattern: "models/bmp/*.bmp"

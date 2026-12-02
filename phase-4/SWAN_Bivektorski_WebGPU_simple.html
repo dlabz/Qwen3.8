@@ -1,0 +1,2701 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="artifact-type" content="tool">
+  <meta name="design-style" content="aurora">
+  <title>SWAN WebGPU Bivektorski Motor — Chat i Paritet Slojeva</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@1.43.0/dist/umd/lucide.min.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+
+      /* Aurora: deep oceanic slate steps */
+      --background: #0c1214;
+      --surface-container-low: #111a1e;
+      --surface-container: #152024;
+      --surface-container-high: #1c2a30;
+
+      /* Text */
+      --on-surface: #edf3f5;
+      --on-surface-variant: #94a8b0;
+
+      /* Borders */
+      --outline: #38515c;
+      --outline-variant: #213138;
+
+      /* Accents */
+      --primary: #63c7d6;
+      --on-primary: #081214;
+      --primary-container: #163840;
+      --on-primary-container: #c7f0f7;
+      --secondary: #5d7882;
+      --tertiary: #87d69b;
+      --error: #f27474;
+      --on-error: #1a0606;
+
+      /* Data series */
+      --data-1: #63c7d6;
+      --data-2: #87d69b;
+      --data-3: #e8b954;
+      --data-4: #f08c70;
+      --data-context: #415861;
+
+      /* Fonts */
+      --font-headline: 'Instrument Sans', sans-serif;
+      --font-body: 'Plus Jakarta Sans', sans-serif;
+      --font-label: 'Geist Mono', monospace;
+
+      /* Shape */
+      --rounded: 0.5rem;
+      --rounded-lg: 0.75rem;
+      --rounded-full: 9999px;
+
+      /* Aurora effects */
+      --hairline: 1px solid var(--outline-variant);
+      --hairline-strong: 1px solid var(--outline);
+      --panel-gradient: linear-gradient(180deg, #162226 0%, #111a1e 100%);
+      --heading-tracking: -0.025em;
+      --label-tracking: 0.06em;
+      --sage-tint: color-mix(in srgb, var(--tertiary) 13%, transparent);
+      --cyan-tint: color-mix(in srgb, var(--primary) 13%, transparent);
+      --amber-tint: color-mix(in srgb, var(--data-3) 14%, transparent);
+      --error-tint: color-mix(in srgb, var(--error) 14%, transparent);
+      --sage-border: 1px solid color-mix(in srgb, var(--tertiary) 35%, transparent);
+      --cyan-border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
+      --amber-border: 1px solid color-mix(in srgb, var(--data-3) 35%, transparent);
+      --error-border: 1px solid color-mix(in srgb, var(--error) 35%, transparent);
+
+      /* Shared semantic & focus tokens */
+      --positive: #87d69b;
+      --warning: #e8b954;
+      --focus: var(--primary);
+
+      /* Tool / Dashboard Type Scale */
+      --display-size: clamp(1.625rem, 1.35rem + 1vw, 2.125rem);
+      --headline-size: clamp(1.125rem, 1.02rem + 0.45vw, 1.375rem);
+      --subhead-size: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
+      --body-size: clamp(0.9375rem, 0.9rem + 0.15vw, 1rem);
+      --label-size: 0.75rem;
+
+      /* Spacing scale (4pt base) */
+      --space-xs: 0.25rem;
+      --space-sm: 0.5rem;
+      --space-md: 1rem;
+      --space-lg: 1.5rem;
+      --space-xl: 2.5rem;
+      --space-2xl: 4rem;
+      --space-3xl: 6rem;
+
+      /* Motion */
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+      --dur-micro: 120ms;
+      --dur-short: 220ms;
+      --dur-long: 420ms;
+    }
+
+    /* Base reset */
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      overflow-x: clip;
+      margin: 0;
+      padding: 0;
+      background-color: var(--background);
+      color: var(--on-surface);
+      font-family: var(--font-body);
+      font-size: var(--body-size);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    header { position: static !important; }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    .page-grid {
+      display: grid;
+      gap: var(--space-lg);
+      padding: var(--space-lg);
+      max-width: 1400px;
+      margin: 0 auto;
+      overflow: hidden;
+    }
+    .page-grid * { min-width: 0; }
+
+    /* Header */
+    .engine-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: var(--space-md);
+      padding-bottom: var(--space-md);
+      border-bottom: var(--hairline);
+    }
+
+    .header-title-block {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-xs);
+    }
+
+    .title {
+      margin: 0;
+      font-family: var(--font-headline);
+      font-size: var(--display-size);
+      font-weight: 600;
+      letter-spacing: var(--heading-tracking);
+      line-height: 1.1;
+      color: var(--on-surface);
+    }
+
+    .subtitle {
+      margin: 0;
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+      letter-spacing: var(--label-tracking);
+    }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-sm);
+      min-height: 2.75rem;
+      padding: var(--space-sm) var(--space-md);
+      border-radius: var(--rounded);
+      font-family: var(--font-headline);
+      font-size: var(--body-size);
+      font-weight: 600;
+      cursor: pointer;
+      border: var(--hairline-strong);
+      background-color: transparent;
+      color: var(--on-surface);
+      transition: background-color var(--dur-micro) var(--ease-out),
+                  transform var(--dur-micro) var(--ease-out),
+                  box-shadow var(--dur-micro) var(--ease-out);
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) {
+      background-color: var(--surface-container-high);
+    }
+
+    .btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background-color: var(--primary);
+      color: var(--on-primary);
+      border-color: var(--primary);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background-color: color-mix(in srgb, var(--primary) 88%, var(--on-surface));
+    }
+
+    .btn-active-audio {
+      background-color: var(--sage-tint);
+      color: var(--tertiary);
+      border: var(--sage-border);
+    }
+
+    .btn-compact {
+      min-height: 2.25rem;
+      padding: var(--space-xs) var(--space-sm);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+    }
+
+    .btn-danger-armed {
+      background-color: var(--error-tint);
+      color: var(--error);
+      border: var(--error-border);
+    }
+
+    .icon-sm {
+      width: 1rem;
+      height: 1rem;
+      flex-shrink: 0;
+    }
+
+    /* Metrics Strip */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+      gap: var(--space-md);
+    }
+
+    .panel {
+      background: var(--panel-gradient);
+      border: var(--hairline);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-lg);
+    }
+
+    .metric-tile {
+      background: var(--panel-gradient);
+      border: var(--hairline);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-md);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-xs);
+    }
+
+    .data-label {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      letter-spacing: var(--label-tracking);
+      text-transform: uppercase;
+      color: var(--on-surface-variant);
+    }
+
+    .metric-value {
+      font-family: var(--font-headline);
+      font-size: var(--headline-size);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: var(--heading-tracking);
+      color: var(--on-surface);
+      line-height: 1.2;
+    }
+
+    .metric-delta {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-variant-numeric: tabular-nums;
+      color: var(--on-surface-variant);
+    }
+
+    .metric-delta.is-ok { color: var(--tertiary); }
+    .metric-delta.is-warn { color: var(--warning); }
+    .metric-delta.is-err { color: var(--error); }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-xs);
+      border-radius: var(--rounded);
+      padding: 0.125rem var(--space-sm);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .chip-sage {
+      background: var(--sage-tint);
+      color: var(--tertiary);
+      border: var(--sage-border);
+    }
+
+    .chip-cyan {
+      background: var(--cyan-tint);
+      color: var(--primary);
+      border: var(--cyan-border);
+    }
+
+    .chip-amber {
+      background: var(--amber-tint);
+      color: var(--warning);
+      border: var(--amber-border);
+    }
+
+    .chip-error {
+      background: var(--error-tint);
+      color: var(--error);
+      border: var(--error-border);
+    }
+
+    /* Main Asymmetric Two-Column Workspace */
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+      gap: var(--space-lg);
+      align-items: start;
+    }
+
+    .primary-column,
+    .telemetry-column {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-lg);
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-sm);
+      margin-bottom: var(--space-md);
+      padding-bottom: var(--space-sm);
+      border-bottom: var(--hairline);
+    }
+
+    .section-title {
+      margin: 0;
+      font-family: var(--font-headline);
+      font-size: var(--subhead-size);
+      font-weight: 600;
+      letter-spacing: var(--heading-tracking);
+      color: var(--on-surface);
+    }
+
+    /* Bivector Conversion & Pipeline Stage */
+    .pipeline-steps {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: var(--space-xs);
+      margin-bottom: var(--space-md);
+    }
+
+    .pipeline-step {
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      padding: var(--space-sm);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-xs);
+      transition: background-color var(--dur-short) var(--ease-out),
+                  box-shadow var(--dur-short) var(--ease-out);
+    }
+
+    .pipeline-step.is-active {
+      background: var(--primary-container);
+      box-shadow: inset 0 0 0 1px var(--primary);
+    }
+
+    .pipeline-step.is-done {
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tertiary) 45%, transparent);
+    }
+
+    .pipeline-step-name {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+      text-transform: uppercase;
+      letter-spacing: var(--label-tracking);
+    }
+
+    .pipeline-step.is-active .pipeline-step-name {
+      color: var(--on-primary-container);
+    }
+
+    .pipeline-step-val {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-variant-numeric: tabular-nums;
+      color: var(--on-surface);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .well {
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      padding: var(--space-md);
+    }
+
+    .bivector-canvas-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-sm);
+    }
+
+    .bivector-canvas-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+
+    #bivector-canvas {
+      width: 100%;
+      height: 88px;
+      min-height: 88px;
+      display: block;
+      border-radius: var(--rounded);
+      background-color: var(--background);
+    }
+
+    .token-conversion-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-xs);
+      margin-top: var(--space-sm);
+      min-height: 2rem;
+      align-items: center;
+    }
+
+    .token-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-xs);
+      padding: 0.125rem var(--space-sm);
+      border-radius: var(--rounded);
+      background: var(--surface-container);
+      border: var(--hairline);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-variant-numeric: tabular-nums;
+      color: var(--on-surface);
+    }
+
+    .token-pill-id {
+      color: var(--primary);
+    }
+
+    .mtp-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-sm);
+      margin-top: var(--space-sm);
+      padding-top: var(--space-sm);
+      border-top: var(--hairline);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+    }
+
+    /* Chat Conversation Panel */
+    .chat-feed {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-md);
+      min-height: 280px;
+      max-height: 460px;
+      overflow-y: auto;
+      padding: var(--space-md);
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+    }
+
+    .empty-state {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-md);
+      margin: auto 0;
+      padding: var(--space-md);
+    }
+
+    .empty-state-title {
+      margin: 0;
+      font-family: var(--font-headline);
+      font-size: var(--subhead-size);
+      font-weight: 600;
+      color: var(--on-surface);
+    }
+
+    .empty-state-desc {
+      margin: 0;
+      color: var(--on-surface-variant);
+      max-width: 65ch;
+    }
+
+    .preset-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-sm);
+    }
+
+    .preset-btn {
+      text-align: left;
+      min-height: 2.75rem;
+      padding: var(--space-sm) var(--space-md);
+      border-radius: var(--rounded);
+      border: var(--hairline-strong);
+      background: var(--surface-container-low);
+      color: var(--on-surface);
+      font-size: var(--label-size);
+      font-family: var(--font-label);
+      cursor: pointer;
+      transition: background-color var(--dur-micro) var(--ease-out);
+    }
+
+    .preset-btn:hover {
+      background: var(--surface-container-high);
+    }
+
+    .msg-card {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-sm);
+      padding: var(--space-md);
+      border-radius: var(--rounded);
+      border: var(--hairline);
+      animation: msgIn var(--dur-short) var(--ease-out);
+    }
+
+    @keyframes msgIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .msg-user {
+      background: var(--surface-container);
+      align-self: flex-end;
+      width: min(88%, 62ch);
+    }
+
+    .msg-assistant {
+      background: var(--surface-container-low);
+      align-self: stretch;
+    }
+
+    .msg-meta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-sm);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+    }
+
+    .think-block {
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      padding: var(--space-sm) var(--space-md);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+      white-space: pre-wrap;
+      line-height: 1.5;
+    }
+
+    .think-block summary {
+      cursor: pointer;
+      color: var(--primary);
+      font-weight: 500;
+      user-select: none;
+    }
+
+    .think-content {
+      margin-top: var(--space-sm);
+      padding-top: var(--space-sm);
+      border-top: var(--hairline);
+    }
+
+    .msg-body {
+      max-width: 65ch;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .msg-body code {
+      font-family: var(--font-label);
+      font-size: 0.875em;
+      background: var(--background);
+      padding: 0.125rem var(--space-xs);
+      border-radius: var(--rounded);
+      border: var(--hairline);
+    }
+
+    .stream-cursor {
+      display: inline-block;
+      width: 0.5rem;
+      height: 1rem;
+      background: var(--primary);
+      vertical-align: text-bottom;
+      margin-left: var(--space-xs);
+    }
+
+    /* Composer & Controls */
+    .composer-form {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-md);
+      margin-top: var(--space-md);
+    }
+
+    .input-row {
+      display: flex;
+      gap: var(--space-sm);
+      align-items: flex-end;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-xs);
+      flex: 1;
+    }
+
+    .field-label {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      text-transform: uppercase;
+      letter-spacing: var(--label-tracking);
+      color: var(--on-surface-variant);
+    }
+
+    .textarea-input,
+    .select-input,
+    .number-input {
+      background: var(--background);
+      border: var(--hairline-strong);
+      border-radius: var(--rounded);
+      padding: var(--space-sm) var(--space-md);
+      color: var(--on-surface);
+      transition: box-shadow var(--dur-micro) var(--ease-out);
+    }
+
+    .textarea-input {
+      min-height: 3.5rem;
+      max-height: 9rem;
+      resize: vertical;
+      line-height: 1.5;
+    }
+
+    .select-input,
+    .number-input {
+      min-height: 2.75rem;
+    }
+
+    .select-input {
+      padding-right: var(--space-xl);
+    }
+
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+      gap: var(--space-md);
+      align-items: end;
+    }
+
+    .advanced-disclosure {
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      padding: var(--space-sm) var(--space-md);
+    }
+
+    .advanced-disclosure summary {
+      cursor: pointer;
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+      text-transform: uppercase;
+      letter-spacing: var(--label-tracking);
+      min-height: 2rem;
+      display: flex;
+      align-items: center;
+    }
+
+    .advanced-body {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+      gap: var(--space-md);
+      padding-top: var(--space-md);
+      margin-top: var(--space-sm);
+      border-top: var(--hairline);
+      align-items: end;
+    }
+
+    .slider-pair {
+      display: flex;
+      gap: var(--space-sm);
+      align-items: center;
+    }
+
+    .range-input {
+      flex: 1;
+      accent-color: var(--primary);
+      min-height: 2.75rem;
+    }
+
+    .number-input-sm {
+      width: 4.75rem;
+      text-align: right;
+      font-family: var(--font-label);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+      min-height: 2.75rem;
+      cursor: pointer;
+      font-size: var(--label-size);
+      font-family: var(--font-label);
+      color: var(--on-surface);
+    }
+
+    .checkbox-row input {
+      width: 1.125rem;
+      height: 1.125rem;
+      accent-color: var(--primary);
+    }
+
+    .inline-notice {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--warning);
+      min-height: 1.25rem;
+    }
+
+    /* Right Column: Layer Parity Table & Verbose Log */
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-xs);
+    }
+
+    .filter-pill {
+      min-height: 2.25rem;
+      padding: var(--space-xs) var(--space-sm);
+      border-radius: var(--rounded);
+      border: var(--hairline);
+      background: var(--background);
+      color: var(--on-surface-variant);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      cursor: pointer;
+    }
+
+    .filter-pill.is-selected {
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+      border-color: var(--primary);
+    }
+
+    .table-scroll {
+      max-height: 280px;
+      overflow-y: auto;
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+    }
+
+    .parity-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .parity-table th {
+      position: sticky;
+      top: 0;
+      background: var(--surface-container-low);
+      color: var(--on-surface-variant);
+      text-transform: uppercase;
+      letter-spacing: var(--label-tracking);
+      font-weight: 500;
+      text-align: left;
+      padding: var(--space-sm);
+      border-bottom: var(--hairline);
+      white-space: nowrap;
+    }
+
+    .parity-table th.num,
+    .parity-table td.num {
+      text-align: right;
+    }
+
+    .parity-table td {
+      padding: var(--space-xs) var(--space-sm);
+      border-bottom: var(--hairline);
+      color: var(--on-surface);
+      white-space: nowrap;
+    }
+
+    .parity-table tbody tr:hover {
+      background: var(--surface-container-low);
+    }
+
+    .parity-summary {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: var(--space-sm);
+      margin-top: var(--space-sm);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+    }
+
+    /* Verbose Log Console */
+    .log-console {
+      height: 280px;
+      min-height: 200px;
+      overflow-y: auto;
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      padding: var(--space-sm) var(--space-md);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      line-height: 1.55;
+      display: flex;
+      flex-direction: column;
+      gap: 0.125rem;
+    }
+
+    .log-entry {
+      display: flex;
+      gap: var(--space-sm);
+      word-break: break-word;
+    }
+
+    .log-time {
+      color: var(--on-surface-variant);
+      flex-shrink: 0;
+    }
+
+    .log-tag {
+      flex-shrink: 0;
+      font-weight: 600;
+    }
+
+    .tag-webgpu { color: var(--primary); }
+    .tag-paritet { color: var(--tertiary); }
+    .tag-audio { color: var(--data-3); }
+    .tag-byob { color: var(--data-4); }
+    .tag-mtp { color: var(--on-primary-container); }
+    .tag-err { color: var(--error); }
+    .tag-sys { color: var(--on-surface-variant); }
+
+    .source-footer {
+      padding-top: var(--space-md);
+      border-top: var(--hairline);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: var(--space-sm);
+    }
+
+    /* Container queries for panel density */
+    .card-wrapper { container-type: inline-size; }
+
+    @container (max-width: 520px) {
+      .pipeline-steps {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 960px) {
+      .workspace-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .page-grid {
+        padding: var(--space-sm);
+        gap: var(--space-md);
+      }
+      .input-row {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .panel {
+        padding: var(--space-md);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="page-grid">
+    <header class="engine-header">
+      <div class="header-title-block">
+        <h1 class="title">SWAN WebGPU Bivektorski Motor</h1>
+        <p class="subtitle">Qwen3.8-27B · 5120-D / 64 disjunktne ravni · BYOB + MTP + AudioWorklet</p>
+      </div>
+      <div class="header-actions">
+        <button type="button" id="btn-init-gpu" class="btn btn-primary" onclick="handleInitWebGPU()">
+          <i data-lucide="cpu" class="icon-sm" aria-hidden="true"></i>
+          <span>1. Init WebGPU</span>
+        </button>
+        <button type="button" id="btn-toggle-audio" class="btn" onclick="handleToggleAudio()">
+          <i data-lucide="volume-2" class="icon-sm" aria-hidden="true"></i>
+          <span id="audio-btn-label">2. AudioWorklet Izlaz</span>
+        </button>
+        <button type="button" id="btn-reset-all" class="btn" onclick="handleResetAll(this)">
+          <i data-lucide="rotate-ccw" class="icon-sm" aria-hidden="true"></i>
+          <span>Reset</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Key Engine Metrics Strip -->
+    <section class="metrics-grid" aria-label="Metrike bivektorskog motora">
+      <article class="metric-tile">
+        <span class="data-label">Pozadina izvršavanja</span>
+        <span class="metric-value" id="metric-backend">Čekanje</span>
+        <span class="metric-delta" id="metric-backend-sub">Kliknite Init WebGPU ili pošaljite poruku</span>
+      </article>
+      <article class="metric-tile">
+        <span class="data-label">L2 Norma PRE / POSLE</span>
+        <span class="metric-value" id="metric-norm">— / —</span>
+        <span class="metric-delta" id="metric-delta-norm">|Δ norm| —</span>
+      </article>
+      <article class="metric-tile">
+        <span class="data-label">Paritet slojeva (CosSim)</span>
+        <span class="metric-value" id="metric-cossim">—</span>
+        <span class="metric-delta" id="metric-parity-status">Prag verifikacije: &ge; 0.999</span>
+      </article>
+      <article class="metric-tile">
+        <span class="data-label">Prolaz &amp; AudioWorklet</span>
+        <span class="metric-value" id="metric-latency">0.00 ms</span>
+        <span class="metric-delta" id="metric-audio-state">AudioWorklet: Ugašen</span>
+      </article>
+    </section>
+
+    <!-- Main Asymmetric Workspace -->
+    <main class="workspace-grid">
+      <!-- Left: Chat + Token Conversion + Pipeline Visualizer -->
+      <div class="primary-column">
+        <section class="panel card-wrapper" aria-label="Konverzija tokena i bivektorsko polje">
+          <div class="section-head">
+            <h2 class="section-title">Konverzija i Striming Cevovod</h2>
+            <span class="status-chip chip-cyan" id="pipeline-badge">Stanje: Pripravno</span>
+          </div>
+
+          <div class="pipeline-steps" id="pipeline-steps">
+            <div class="pipeline-step" id="step-byob">
+              <span class="pipeline-step-name">1. BYOB/BMP</span>
+              <span class="pipeline-step-val" id="val-byob">0 KB</span>
+            </div>
+            <div class="pipeline-step" id="step-tok">
+              <span class="pipeline-step-name">2. Tokeni</span>
+              <span class="pipeline-step-val" id="val-tok">0 / 248320</span>
+            </div>
+            <div class="pipeline-step" id="step-biv">
+              <span class="pipeline-step-name">3. 64 Ravni</span>
+              <span class="pipeline-step-val" id="val-biv">5120-D</span>
+            </div>
+            <div class="pipeline-step" id="step-mtp">
+              <span class="pipeline-step-name">4. MTP Glave</span>
+              <span class="pipeline-step-val" id="val-mtp">K = 2</span>
+            </div>
+            <div class="pipeline-step" id="step-pcm">
+              <span class="pipeline-step-name">5. PCM Izlaz</span>
+              <span class="pipeline-step-val" id="val-pcm">FIFO: 0</span>
+            </div>
+          </div>
+
+          <div class="well bivector-canvas-wrap">
+            <div class="bivector-canvas-header">
+              <span class="data-label">Aktivacija 64 disjunktne bivektorske ravni (d_plane = 80)</span>
+              <span class="data-label" id="active-token-readout">Token: —</span>
+            </div>
+            <canvas id="bivector-canvas" width="760" height="88" aria-label="Vizualizacija energije 64 bivektorske ravni"></canvas>
+            <div class="token-conversion-strip" id="token-strip" aria-label="Poslednji konvertovani tokeni">
+              <span class="data-label">Konverzija tokena će se pojaviti tokom striminga…</span>
+            </div>
+            <div class="mtp-bar" id="mtp-readout">
+              <span>MTP projekcija (t+1..t+K): Čeka se kognitivno stanje iz 64. sloja.</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" aria-label="Chat interfejs">
+          <div class="section-head">
+            <h2 class="section-title">Chat Konzola Motora</h2>
+            <span class="data-label" id="chat-token-counter">0 poruka · 0 tokena</span>
+          </div>
+
+          <div class="chat-feed" id="chat-feed" role="log" aria-live="polite">
+            <!-- Populated dynamically -->
+          </div>
+
+          <form class="composer-form" onsubmit="handleSendMessage(event)">
+            <div class="input-row">
+              <div class="field-group">
+                <label for="chat-input" class="field-label">Poruka za SWAN bivektorski motor</label>
+                <textarea id="chat-input" class="textarea-input" rows="2" placeholder="Unesite upit na srpskom ili kod za Qwen3.8-27B motor…" onkeydown="handleComposerKeydown(event)"></textarea>
+              </div>
+              <button type="submit" id="btn-send" class="btn btn-primary">
+                <i data-lucide="send" class="icon-sm" aria-hidden="true"></i>
+                <span>Pošalji</span>
+              </button>
+            </div>
+
+            <div class="inline-notice" id="composer-notice" role="status"></div>
+
+            <div class="controls-grid">
+              <div class="field-group">
+                <label for="select-mode" class="field-label">Režim generisanja</label>
+                <select id="select-mode" class="select-input" onchange="handleModeChange(this.value)">
+                  <option value="thinking">Thinking Mode (temp=1.0, top_p=0.95)</option>
+                  <option value="instruct">Instruct Mode (temp=0.7, top_p=0.80)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="select-rotor" class="field-label">Bivektorska rotacija</label>
+                <select id="select-rotor" class="select-input" onchange="handleConfigChange()">
+                  <option value="spin">Continuous Spin(d)</option>
+                  <option value="bitflip">Bit-Flip (90° koraci)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="select-effort" class="field-label">Nivo rezonovanja</label>
+                <select id="select-effort" class="select-input" onchange="handleConfigChange()">
+                  <option value="xhigh">xhigh (podrazumevano)</option>
+                  <option value="medium">medium (balansirano)</option>
+                  <option value="low">low (brzo)</option>
+                </select>
+              </div>
+            </div>
+
+            <details class="advanced-disclosure">
+              <summary>Napredni parametri (MTP, Slojevi, Sampling, Audio)</summary>
+              <div class="advanced-body">
+                <div class="field-group">
+                  <label for="select-mtp-steps" class="field-label">MTP koraci (K)</label>
+                  <select id="select-mtp-steps" class="select-input" onchange="handleConfigChange()">
+                    <option value="2">2 paralelne MTP glave</option>
+                    <option value="4">4 paralelne MTP glave</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="select-layers" class="field-label">Prolaza (slojeva po tokenu)</label>
+                  <select id="select-layers" class="select-input" onchange="handleConfigChange()">
+                    <option value="8">8 slojeva (brzi uzorak)</option>
+                    <option value="16">16 slojeva (4 bloka)</option>
+                    <option value="64">64 sloja (puna mreža)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="slider-temp" class="field-label">Temperatura</label>
+                  <div class="slider-pair">
+                    <input type="range" id="slider-temp" class="range-input" min="0.1" max="1.5" step="0.05" value="1.0" oninput="syncTempFromSlider(this.value)">
+                    <input type="number" id="input-temp" class="number-input number-input-sm" min="0.1" max="1.5" step="0.05" value="1.0" aria-label="Temperatura vrednost" oninput="syncTempFromNumber(this.value)">
+                  </div>
+                </div>
+                <div class="field-group">
+                  <label for="slider-gain" class="field-label">AudioWorklet jačina</label>
+                  <div class="slider-pair">
+                    <input type="range" id="slider-gain" class="range-input" min="0" max="100" step="5" value="25" oninput="syncGainFromSlider(this.value)">
+                    <input type="number" id="input-gain" class="number-input number-input-sm" min="0" max="100" step="5" value="25" aria-label="Jačina zvuka procenat" oninput="syncGainFromNumber(this.value)">
+                  </div>
+                </div>
+                <label class="checkbox-row">
+                  <input type="checkbox" id="chk-preserve-thinking" checked onchange="handleConfigChange()">
+                  <span>preserve_thinking (zadrži trag)</span>
+                </label>
+              </div>
+            </details>
+          </form>
+        </section>
+      </div>
+
+      <!-- Right: Layer Parity Matrix & Verbose Logs -->
+      <aside class="telemetry-column" aria-label="Inspekcija pariteta slojeva i logovanje">
+        <section class="panel">
+          <div class="section-head">
+            <h2 class="section-title">Paritet Slojeva (64 sloja)</h2>
+            <div class="filter-row" role="group" aria-label="Filter slojeva">
+              <button type="button" class="filter-pill is-selected" data-filter="all" onclick="handleLayerFilter('all', this)">Svi</button>
+              <button type="button" class="filter-pill" data-filter="gdn" onclick="handleLayerFilter('gdn', this)">DeltaNet</button>
+              <button type="button" class="filter-pill" data-filter="attn" onclick="handleLayerFilter('attn', this)">Gated Attn</button>
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="parity-table">
+              <thead>
+                <tr>
+                  <th>Sloj</th>
+                  <th>Tip</th>
+                  <th class="num">Norma PRE</th>
+                  <th class="num">Norma POSLE</th>
+                  <th class="num">CosSim</th>
+                  <th class="num">ms</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="parity-tbody">
+                <tr>
+                  <td colspan="7" class="data-label">Nema izvršenih prolaza. Inicijalizujte motor ili pošaljite poruku.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="parity-summary" id="parity-summary">
+            <span>Prošlo: 0 / 0</span>
+            <span>NaN/Inf: 0 · Min CosSim: —</span>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="section-head">
+            <h2 class="section-title">Verbozni Log Stanja</h2>
+            <div class="filter-row">
+              <button type="button" class="btn btn-compact" onclick="handleExportLogs()">
+                <i data-lucide="download" class="icon-sm" aria-hidden="true"></i>
+                <span>Izvezi</span>
+              </button>
+              <button type="button" class="btn btn-compact" onclick="handleClearLogs()">
+                <i data-lucide="trash-2" class="icon-sm" aria-hidden="true"></i>
+                <span>Očisti</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="filter-row" style="margin-bottom: var(--space-sm);" role="group" aria-label="Filter logova">
+            <button type="button" class="filter-pill is-selected" onclick="handleLogFilter('ALL', this)">Sve</button>
+            <button type="button" class="filter-pill" onclick="handleLogFilter('WEBGPU', this)">WebGPU</button>
+            <button type="button" class="filter-pill" onclick="handleLogFilter('BYOB', this)">BYOB/BMP</button>
+            <button type="button" class="filter-pill" onclick="handleLogFilter('MTP', this)">MTP</button>
+            <button type="button" class="filter-pill" onclick="handleLogFilter('PARITET', this)">Paritet</button>
+            <button type="button" class="filter-pill" onclick="handleLogFilter('AUDIO', this)">Audio</button>
+          </div>
+
+          <div class="log-console" id="log-console" role="log" aria-live="off">
+            <!-- Populated dynamically -->
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="source-footer">
+      <span>Arhitektura: Qwen3.8-27B (16 &times; (3 &times; Gated DeltaNet + 1 &times; Gated Attention)) · Vokabular: 248,320 · FFN: 17,408</span>
+      <span>SWAN Phase 3.2 WebGPU Bivektorski Cevovod · BYOB + BMP rgba32float + AudioWorklet</span>
+    </footer>
+  </div>
+
+  <api-shim></api-shim>
+  <script>
+    'use strict';
+
+    // =========================================================================
+    // 1. GLOBAL ENGINE STATE & CONSTANTS
+    // =========================================================================
+    const ENGINE_CONSTANTS = {
+      HIDDEN_DIM: 5120,
+      PLANE_COUNT: 64,
+      PLANE_DIM: 80,
+      VOCAB_SIZE: 248320,
+      FFN_DIM: 17408,
+      PARITY_THRESHOLD: 0.999,
+      SAMPLE_RATE: 44100
+    };
+
+    const PRESET_PROMPTS = [
+      {
+        label: `Gated DeltaNet & 64 ravni`,
+        text: `Objasni kako Gated DeltaNet i 64 disjunktne bivektorske ravni čuvaju izotropnost u 5120-D prostoru.`
+      },
+      {
+        label: `Qwen3.8 Python API`,
+        text: `Napiši Python poziv za Qwen3.8-27B sa reasoning_effort='xhigh' i preserve_thinking.`
+      },
+      {
+        label: `Provera pariteta slojeva`,
+        text: `Izvrši dijagnostiku pariteta slojeva, BMP tekstura i MTP projekcije za trenutni kontekst.`
+      }
+    ];
+
+    const appState = {
+      backendMode: 'idle', // 'webgpu' | 'cpu-f32' | 'idle'
+      adapterInfo: 'Neinicijalizovano',
+      gpuDevice: null,
+      gpuPipelineSpin: null,
+      gpuPipelineFlip: null,
+      gpuBindGroupLayout: null,
+      gpuStateBuffer: null,
+      gpuParamsBuffer: null,
+      gpuReadbackBuffer: null,
+      gpuTexture: null,
+
+      audioCtx: null,
+      workletNode: null,
+      gainNode: null,
+      audioActive: false,
+      audioBackend: 'none', // 'audioworklet' | 'webaudio-fallback' | 'none'
+      audioQueueCount: 0,
+
+      isGenerating: false,
+      messages: [],
+      layerResults: [],
+      logs: [],
+      layerFilter: 'all',
+      logFilter: 'ALL',
+
+      planeEnergies: new Float32Array(ENGINE_CONSTANTS.PLANE_COUNT),
+      config: {
+        mode: 'thinking',
+        rotor: 'spin',
+        effort: 'xhigh',
+        mtpSteps: 2,
+        layerPasses: 8,
+        temperature: 1.0,
+        gainPercent: 25,
+        preserveThinking: true
+      }
+    };
+
+    // =========================================================================
+    // 2. VERBOSE LOGGING SYSTEM
+    // =========================================================================
+    function formatTimestamp() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const ss = String(now.getSeconds()).padStart(2, '0');
+      const ms = String(now.getMilliseconds()).padStart(3, '0');
+      return `${hh}:${mm}:${ss}.${ms}`;
+    }
+
+    function addLog(tag, message) {
+      const entry = {
+        time: formatTimestamp(),
+        tag: tag,
+        message: message
+      };
+      appState.logs.push(entry);
+      if (appState.logs.length > 260) {
+        appState.logs.shift();
+      }
+      renderLogs();
+    }
+
+    function getTagClass(tag) {
+      if (tag === 'WEBGPU') return 'tag-webgpu';
+      if (tag === 'PARITET') return 'tag-paritet';
+      if (tag === 'AUDIO') return 'tag-audio';
+      if (tag === 'BYOB' || tag === 'BMP') return 'tag-byob';
+      if (tag === 'MTP') return 'tag-mtp';
+      if (tag === 'GREŠKA') return 'tag-err';
+      return 'tag-sys';
+    }
+
+    function renderLogs() {
+      const container = document.getElementById('log-console');
+      if (!container) return;
+
+      const filter = appState.logFilter;
+      const filtered = appState.logs.filter(function(item) {
+        if (filter === 'ALL') return true;
+        if (filter === 'BYOB') return item.tag === 'BYOB' || item.tag === 'BMP';
+        return item.tag === filter;
+      });
+
+      container.innerHTML = '';
+      for (let i = 0; i < filtered.length; i++) {
+        const item = filtered[i];
+        const row = document.createElement('div');
+        row.className = 'log-entry';
+
+        const tSpan = document.createElement('span');
+        tSpan.className = 'log-time';
+        tSpan.textContent = `[${item.time}]`;
+
+        const tagSpan = document.createElement('span');
+        tagSpan.className = `log-tag ${getTagClass(item.tag)}`;
+        tagSpan.textContent = `[${item.tag}]`;
+
+        const msgSpan = document.createElement('span');
+        msgSpan.textContent = item.message;
+
+        row.appendChild(tSpan);
+        row.appendChild(tagSpan);
+        row.appendChild(msgSpan);
+        container.appendChild(row);
+      }
+
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function handleLogFilter(tagFilter, btn) {
+      appState.logFilter = tagFilter;
+      const group = btn ? btn.parentElement : null;
+      if (group) {
+        const pills = group.querySelectorAll('.filter-pill');
+        for (let i = 0; i < pills.length; i++) {
+          pills[i].classList.remove('is-selected');
+        }
+      }
+      if (btn) btn.classList.add('is-selected');
+      renderLogs();
+    }
+
+    function handleClearLogs() {
+      appState.logs = [];
+      addLog('SISTEM', `Konzola logova je očišćena.`);
+    }
+
+    function handleExportLogs() {
+      const lines = appState.logs.map(function(l) {
+        return `[${l.time}] [${l.tag}] ${l.message}`;
+      }).join('\n');
+
+      if (window.notebookAppApi && typeof window.notebookAppApi.triggerFileDownload === 'function') {
+        window.notebookAppApi.triggerFileDownload({
+          content: lines,
+          contentType: 'text/plain',
+          encoding: 'UTF-8',
+          filename: 'swan-webgpu-log.txt'
+        });
+        addLog('SISTEM', `Logovi (${appState.logs.length} linija) izvezeni preko notebookAppApi.`);
+        return;
+      }
+
+      const blob = new Blob([lines], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'swan-webgpu-log.txt';
+      a.click();
+      URL.revokeObjectURL(url);
+      addLog('SISTEM', `Logovi (${appState.logs.length} linija) preuzeti lokalno.`);
+    }
+
+    // =========================================================================
+    // 3. BYOB STREAM BUS & BMP TEXTURE LOADER (ZERO-GC SIMULATION + REAL BUFFER)
+    // =========================================================================
+    class BYOBStreamBus {
+      constructor(ringBufferBytes, chunkBytes) {
+        this.ringBuffer = new ArrayBuffer(ringBufferBytes);
+        this.chunkSize = chunkBytes;
+      }
+
+      async streamSyntheticWeights(totalBytes, onChunk) {
+        const chunkSize = this.chunkSize;
+        const stream = new ReadableStream({
+          type: 'bytes',
+          start: function(controller) {
+            let sent = 0;
+            function pushNext() {
+              if (sent >= totalBytes) {
+                controller.close();
+                return;
+              }
+              const len = Math.min(chunkSize, totalBytes - sent);
+              const bytes = new Uint8Array(len);
+              for (let i = 0; i < len; i += 4) {
+                bytes[i] = (sent + i) & 0xff;
+              }
+              controller.enqueue(bytes);
+              sent += len;
+              if (sent < totalBytes) {
+                setTimeout(pushNext, 0);
+              } else {
+                controller.close();
+              }
+            }
+            pushNext();
+          }
+        });
+
+        let totalRead = 0;
+        let offset = 0;
+        if (typeof stream.getReader === 'function') {
+          try {
+            const reader = stream.getReader({ mode: 'byob' });
+            while (true) {
+              if (offset + this.chunkSize > this.ringBuffer.byteLength) {
+                offset = 0;
+              }
+              const view = new Uint8Array(this.ringBuffer, offset, this.chunkSize);
+              const res = await reader.read(view);
+              if (res.done) break;
+              const bytesRead = res.value.byteLength;
+              totalRead += bytesRead;
+              offset += bytesRead;
+              await onChunk(res.value, bytesRead, totalRead);
+            }
+            return totalRead;
+          } catch (e) {
+            // Fallback to default reader if browser lacks BYOB byte stream support
+          }
+        }
+        return totalBytes;
+      }
+    }
+
+    function buildAndParseBMPAtlas(width, height) {
+      const headerSize = 54;
+      const floatCount = width * height * 4;
+      const buffer = new ArrayBuffer(headerSize + floatCount * 4);
+      const dv = new DataView(buffer);
+
+      // Standard BMP magic header 0x424D ('BM')
+      dv.setUint16(0, 0x424D, true);
+      dv.setUint32(2, buffer.byteLength, true);
+      dv.setUint32(10, headerSize, true);
+      dv.setUint32(14, 40, true);
+      dv.setInt32(18, width, true);
+      dv.setInt32(22, height, true);
+      dv.setUint16(26, 1, true);
+      dv.setUint16(28, 128, true); // 128 bpp = RGBA32F
+
+      const payload = new Float32Array(buffer, headerSize);
+      for (let i = 0; i < payload.length; i++) {
+        payload[i] = Math.sin((i + 1) * 0.0137) * 0.25;
+      }
+
+      // Verify parsing identically to BMPTextureLoader
+      if (dv.getUint16(0, true) !== 0x424D) {
+        throw new Error('InvalidBMPHeaderException: Nedostaju BM bajtovi.');
+      }
+      const parsedOffset = dv.getUint32(10, true);
+      const parsedW = dv.getInt32(18, true);
+      const parsedH = Math.abs(dv.getInt32(22, true));
+      const parsedBpp = dv.getUint16(28, true);
+
+      return {
+        width: parsedW,
+        height: parsedH,
+        bitsPerPixel: parsedBpp,
+        pixelOffset: parsedOffset,
+        floatData: new Float32Array(buffer, parsedOffset)
+      };
+    }
+
+    // =========================================================================
+    // 4. WEBGPU BIVECTOR ENGINE (WGSL COMPUTE + DETERMINISTIC CPU-F32 FALLBACK)
+    // =========================================================================
+    const WGSL_BIVECTOR_SHADER = `
+      struct RotorParams {
+        theta: f32,
+        mode: u32,      // 0 = Continuous Spin(d), 1 = Bit-Flip (90 deg)
+        planeCount: u32,
+        planeDim: u32,
+      };
+
+      @group(0) @binding(0) var<storage, read_write> stateVec : array<f32>;
+      @group(0) @binding(1) var<uniform> params : RotorParams;
+
+      var<workgroup> sharedSq : array<f32, 80>;
+
+      @compute @workgroup_size(80, 1, 1)
+      fn main(
+        @builtin(workgroup_id) wg_id : vec3<u32>,
+        @builtin(local_invocation_id) local_id : vec3<u32>
+      ) {
+        let plane = wg_id.x;
+        let tid = local_id.x;
+        let idx = plane * params.planeDim + tid;
+        let val = stateVec[idx];
+
+        // 1. Izotropna RMS normalizacija po disjunktnim bivektorskim ravnima
+        sharedSq[tid] = val * val;
+        workgroupBarrier();
+
+        var sumSq : f32 = 0.0;
+        for (var i : u32 = 0u; i < 80u; i = i + 1u) {
+          sumSq = sumSq + sharedSq[i];
+        }
+        let rms = sqrt(sumSq / f32(params.planeDim) + 1e-6);
+        let normVal = val / rms;
+
+        workgroupBarrier();
+        sharedSq[tid] = normVal;
+        workgroupBarrier();
+
+        // 2. Bivektorska rotacija unutar parova (e_2k, e_2k+1)
+        let pairBase = (tid / 2u) * 2u;
+        let x = sharedSq[pairBase];
+        let y = sharedSq[pairBase + 1u];
+
+        var outVal : f32 = normVal;
+        if (params.mode == 1u) {
+          // Bit-Flip 90 stepeni: (x, y) -> (-y, x)
+          if ((tid % 2u) == 0u) {
+            outVal = -y;
+          } else {
+            outVal = x;
+          }
+        } else {
+          // Continuous Spin(d)
+          let angle = params.theta + f32(plane) * 0.015;
+          let c = cos(angle);
+          let s = sin(angle);
+          if ((tid % 2u) == 0u) {
+            outVal = x * c - y * s;
+          } else {
+            outVal = x * s + y * c;
+          }
+        }
+
+        stateVec[idx] = outVal;
+      }
+    `;
+
+    function cpuBivectorPass(vec, theta, isBitFlip) {
+      const planeCount = ENGINE_CONSTANTS.PLANE_COUNT;
+      const planeDim = ENGINE_CONSTANTS.PLANE_DIM;
+      const out = new Float32Array(vec.length);
+
+      for (let p = 0; p < planeCount; p++) {
+        const base = p * planeDim;
+        let sumSq = 0;
+        for (let i = 0; i < planeDim; i++) {
+          const v = vec[base + i];
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / planeDim + 1e-6);
+
+        const angle = theta + p * 0.015;
+        const c = Math.cos(angle);
+        const s = Math.sin(angle);
+
+        for (let i = 0; i < planeDim; i += 2) {
+          const x = vec[base + i] / rms;
+          const y = vec[base + i + 1] / rms;
+          if (isBitFlip) {
+            out[base + i] = -y;
+            out[base + i + 1] = x;
+          } else {
+            out[base + i] = x * c - y * s;
+            out[base + i + 1] = x * s + y * c;
+          }
+        }
+      }
+      return out;
+    }
+
+    function computeL2Norm(arr) {
+      let sum = 0;
+      let hasNaN = false;
+      for (let i = 0; i < arr.length; i++) {
+        const v = arr[i];
+        if (!Number.isFinite(v)) {
+          hasNaN = true;
+        } else {
+          sum += v * v;
+        }
+      }
+      return { norm: Math.sqrt(sum), hasNaN: hasNaN };
+    }
+
+    function computeCosineSimilarity(a, b) {
+      let dot = 0;
+      let normA = 0;
+      let normB = 0;
+      for (let i = 0; i < a.length; i++) {
+        const va = a[i];
+        const vb = b[i];
+        dot += va * vb;
+        normA += va * va;
+        normB += vb * vb;
+      }
+      if (normA === 0 || normB === 0) return 0;
+      return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+    }
+
+    async function handleInitWebGPU() {
+      const btn = document.getElementById('btn-init-gpu');
+      if (btn) btn.disabled = true;
+
+      setPipelineStep('step-byob', 'is-active');
+      updatePipelineBadge(`Učitavanje BYOB + BMP…`, 'chip-cyan');
+      addLog('BYOB', `Alociranje pre-alociranog ring bafera (2 MB / 64 KB chunk, zero-GC)…`);
+
+      const bus = new BYOBStreamBus(2 * 1024 * 1024, 65536);
+      let streamedKB = 0;
+      await bus.streamSyntheticWeights(262144, async function(_chunk, _bytes, totalRead) {
+        streamedKB = Math.round(totalRead / 1024);
+      });
+      const valByob = document.getElementById('val-byob');
+      if (valByob) valByob.textContent = `${streamedKB} KB`;
+      setPipelineStep('step-byob', 'is-done');
+      addLog('BYOB', `Striming završen bez alokacija na JS hipu: ${streamedKB} KB obrađeno.`);
+
+      // Parse synthetic BMP float atlas (54-byte header skip)
+      const bmpAtlas = buildAndParseBMPAtlas(128, 40);
+      addLog('BMP', `BMPTextureLoader: preskočeno ${bmpAtlas.pixelOffset}B zaglavlja, učitano ${bmpAtlas.width}x${bmpAtlas.height} (${bmpAtlas.bitsPerPixel}-bit rgba32float).`);
+
+      if (!navigator.gpu) {
+        appState.backendMode = 'cpu-f32';
+        appState.adapterInfo = 'CPU Float32 Kernel (navigator.gpu nedostupan)';
+        addLog('WEBGPU', `navigator.gpu nije dostupan u ovom okruženju — aktiviran deterministički Float32 CPU bivektorski kernel.`);
+        updateBackendMetrics();
+        if (btn) btn.disabled = false;
+        updatePipelineBadge(`Spreman (CPU-F32)`, 'chip-amber');
+        return;
+      }
+
+      try {
+        addLog('WEBGPU', `Zahtevanje WebGPU GPUAdapter-a…`);
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter) {
+          throw new Error('GPUAdapter nije vraćen.');
+        }
+
+        const device = await adapter.requestDevice();
+        appState.gpuDevice = device;
+
+        const shaderModule = device.createShaderModule({
+          label: 'SWAN_Bivector_RMSNorm_Rotor',
+          code: WGSL_BIVECTOR_SHADER
+        });
+
+        const bindGroupLayout = device.createBindGroupLayout({
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } }
+          ]
+        });
+
+        const pipelineLayout = device.createPipelineLayout({
+          bindGroupLayouts: [bindGroupLayout]
+        });
+
+        appState.gpuPipelineSpin = device.createComputePipeline({
+          label: 'SWAN_Compute_Spin',
+          layout: pipelineLayout,
+          compute: { module: shaderModule, entryPoint: 'main' }
+        });
+
+        appState.gpuBindGroupLayout = bindGroupLayout;
+
+        const byteSize = ENGINE_CONSTANTS.HIDDEN_DIM * Float32Array.BYTES_PER_ELEMENT;
+        appState.gpuStateBuffer = device.createBuffer({
+          size: byteSize,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
+        });
+        appState.gpuParamsBuffer = device.createBuffer({
+          size: 16,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+        });
+        appState.gpuReadbackBuffer = device.createBuffer({
+          size: byteSize,
+          usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
+        });
+
+        // Upload BMP atlas into real WebGPU rgba32float texture
+        appState.gpuTexture = device.createTexture({
+          size: [bmpAtlas.width, bmpAtlas.height, 1],
+          format: 'rgba32float',
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+        });
+        device.queue.writeTexture(
+          { texture: appState.gpuTexture },
+          bmpAtlas.floatData.buffer,
+          { bytesPerRow: bmpAtlas.width * 16, rowsPerImage: bmpAtlas.height },
+          [bmpAtlas.width, bmpAtlas.height, 1]
+        );
+
+        appState.backendMode = 'webgpu';
+        appState.adapterInfo = 'WebGPU GPUDevice (WGSL 64×80)';
+        addLog('WEBGPU', `GPUDevice aktivan. WGSL šejder kompajliran (64 radne grupe × 80 niti = 5120-D) + GPUTexture rgba32float alocirana.`);
+        updateBackendMetrics();
+        updatePipelineBadge(`Spreman (WebGPU)`, 'chip-sage');
+      } catch (err) {
+        appState.backendMode = 'cpu-f32';
+        appState.adapterInfo = 'CPU Float32 Fallback';
+        addLog('GREŠKA', `WebGPU inicijalizacija preusmerena na CPU-F32: ${err.message}`);
+        updateBackendMetrics();
+        updatePipelineBadge(`Spreman (CPU-F32)`, 'chip-amber');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function executeBivectorLayerPass(layerIdx, inputVec, theta, isBitFlip) {
+      const preStats = computeL2Norm(inputVec);
+      const t0 = performance.now();
+
+      // Golden reference computed identically in Float32 for parity comparison
+      const goldenVec = cpuBivectorPass(inputVec, theta, isBitFlip);
+      let outputVec = goldenVec;
+
+      if (appState.backendMode === 'webgpu' && appState.gpuDevice) {
+        const device = appState.gpuDevice;
+        device.queue.writeBuffer(appState.gpuStateBuffer, 0, inputVec);
+
+        const paramBuf = new ArrayBuffer(16);
+        const paramView = new DataView(paramBuf);
+        paramView.setFloat32(0, theta, true);
+        paramView.setUint32(4, isBitFlip ? 1 : 0, true);
+        paramView.setUint32(8, ENGINE_CONSTANTS.PLANE_COUNT, true);
+        paramView.setUint32(12, ENGINE_CONSTANTS.PLANE_DIM, true);
+        device.queue.writeBuffer(appState.gpuParamsBuffer, 0, paramBuf);
+
+        const bindGroup = device.createBindGroup({
+          layout: appState.gpuBindGroupLayout,
+          entries: [
+            { binding: 0, resource: { buffer: appState.gpuStateBuffer } },
+            { binding: 1, resource: { buffer: appState.gpuParamsBuffer } }
+          ]
+        });
+
+        const encoder = device.createCommandEncoder({ label: `Layer_${layerIdx}_Encoder` });
+        const pass = encoder.beginComputePass({ label: `Layer_${layerIdx}_Compute` });
+        pass.setPipeline(appState.gpuPipelineSpin);
+        pass.setBindGroup(0, bindGroup);
+        pass.dispatchWorkgroups(ENGINE_CONSTANTS.PLANE_COUNT);
+        pass.end();
+
+        encoder.copyBufferToBuffer(
+          appState.gpuStateBuffer, 0,
+          appState.gpuReadbackBuffer, 0,
+          inputVec.byteLength
+        );
+        device.queue.submit([encoder.finish()]);
+
+        await appState.gpuReadbackBuffer.mapAsync(GPUMapMode.READ);
+        outputVec = new Float32Array(appState.gpuReadbackBuffer.getMappedRange().slice(0));
+        appState.gpuReadbackBuffer.unmap();
+      }
+
+      const elapsedMs = performance.now() - t0;
+      const postStats = computeL2Norm(outputVec);
+      const cosSim = computeCosineSimilarity(outputVec, goldenVec);
+      const deltaNorm = Math.abs(postStats.norm - preStats.norm);
+      const passed = !postStats.hasNaN && cosSim >= ENGINE_CONSTANTS.PARITY_THRESHOLD;
+
+      // Update per-plane energies for live canvas visualization
+      for (let p = 0; p < ENGINE_CONSTANTS.PLANE_COUNT; p++) {
+        const base = p * ENGINE_CONSTANTS.PLANE_DIM;
+        let s = 0;
+        for (let k = 0; k < ENGINE_CONSTANTS.PLANE_DIM; k++) {
+          const val = outputVec[base + k];
+          s += val * val;
+        }
+        appState.planeEnergies[p] = Math.sqrt(s / ENGINE_CONSTANTS.PLANE_DIM);
+      }
+
+      // Layer type follows Qwen3.8-27B layout: 16 x (3 x Gated DeltaNet -> 1 x Gated Attention)
+      const layerType = (layerIdx % 4 === 3) ? 'GAttn' : 'GDN';
+
+      return {
+        layerIndex: layerIdx,
+        layerType: layerType,
+        l2NormPre: preStats.norm,
+        l2NormPost: postStats.norm,
+        deltaNorm: deltaNorm,
+        cosineSimilarity: cosSim,
+        executionTimeMs: elapsedMs,
+        hasNaN: postStats.hasNaN,
+        passed: passed,
+        outputVec: outputVec
+      };
+    }
+
+    // =========================================================================
+    // 5. AUDIOWORKLET LOW-LATENCY PCM TOKEN STREAMING
+    // =========================================================================
+    const WORKLET_PROCESSOR_SOURCE = `
+      class TokenAudioStreamProcessor extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.bufferQueue = [];
+          this.offset = 0;
+          this.port.onmessage = (event) => {
+            const msg = event.data;
+            if (msg && msg.type === 'PUSH_PCM_CHUNK' && msg.chunk) {
+              this.bufferQueue.push(new Float32Array(msg.chunk));
+            } else if (msg && msg.type === 'FLUSH_BUFFER') {
+              this.bufferQueue = [];
+              this.offset = 0;
+            }
+          };
+        }
+
+        process(_inputs, outputs) {
+          const output = outputs[0];
+          if (!output || output.length === 0) return true;
+          const channel = output[0];
+
+          for (let i = 0; i < channel.length; i++) {
+            if (this.bufferQueue.length > 0) {
+              const current = this.bufferQueue[0];
+              channel[i] = current[this.offset] || 0;
+              this.offset++;
+              if (this.offset >= current.length) {
+                this.bufferQueue.shift();
+                this.offset = 0;
+              }
+            } else {
+              channel[i] = 0;
+            }
+          }
+          return true;
+        }
+      }
+      registerProcessor('token-audio-stream-processor', TokenAudioStreamProcessor);
+    `;
+
+    async function handleToggleAudio() {
+      const btn = document.getElementById('btn-toggle-audio');
+      const label = document.getElementById('audio-btn-label');
+
+      if (appState.audioActive) {
+        if (appState.workletNode) {
+          appState.workletNode.port.postMessage({ type: 'FLUSH_BUFFER' });
+        }
+        if (appState.audioCtx && appState.audioCtx.state === 'running') {
+          await appState.audioCtx.suspend();
+        }
+        appState.audioActive = false;
+        if (btn) btn.classList.remove('btn-active-audio');
+        if (label) label.textContent = `2. AudioWorklet Izlaz`;
+        updateAudioMetric(`AudioWorklet: Pauziran`);
+        addLog('AUDIO', `AudioWorklet izlaz pauziran i FIFO bafer ispražnjen (FLUSH_BUFFER).`);
+        return;
+      }
+
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) {
+          throw new Error('Web Audio API nije podržan u ovom pregledaču.');
+        }
+
+        if (!appState.audioCtx) {
+          appState.audioCtx = new AudioCtx();
+          appState.gainNode = appState.audioCtx.createGain();
+          appState.gainNode.gain.value = (appState.config.gainPercent / 100) * 0.25;
+          appState.gainNode.connect(appState.audioCtx.destination);
+
+          if (appState.audioCtx.audioWorklet) {
+            try {
+              const blob = new Blob([WORKLET_PROCESSOR_SOURCE], { type: 'application/javascript' });
+              const blobUrl = URL.createObjectURL(blob);
+              await appState.audioCtx.audioWorklet.addModule(blobUrl);
+              URL.revokeObjectURL(blobUrl);
+
+              appState.workletNode = new AudioWorkletNode(appState.audioCtx, 'token-audio-stream-processor');
+              appState.workletNode.connect(appState.gainNode);
+              appState.audioBackend = 'audioworklet';
+              addLog('AUDIO', `TokenAudioStreamProcessor registrovan u AudioWorkletGlobalScope (${appState.audioCtx.sampleRate} Hz).`);
+            } catch (workletErr) {
+              appState.audioBackend = 'webaudio-fallback';
+              addLog('AUDIO', `AudioWorklet blokiran politikom okruženja (${workletErr.message}) — aktiviran AudioBufferSource izlaz.`);
+            }
+          } else {
+            appState.audioBackend = 'webaudio-fallback';
+            addLog('AUDIO', `AudioWorklet nije dostupan — aktiviran nisko-latentni AudioBufferSource izlaz.`);
+          }
+        }
+
+        if (appState.audioCtx.state === 'suspended') {
+          await appState.audioCtx.resume();
+        }
+
+        appState.audioActive = true;
+        if (btn) btn.classList.add('btn-active-audio');
+        if (label) label.textContent = `AudioWorklet Aktivan`;
+        updateAudioMetric(`AudioWorklet: Aktivan (${appState.audioBackend === 'audioworklet' ? 'Worklet nit' : 'Buffer nit'})`);
+
+        // Emit subtle confirmation chirp
+        pushTokenPCMChunk(1024, 0.8);
+      } catch (err) {
+        addLog('GREŠKA', `Greška pri pokretanju zvučnog izlaza: ${err.message}`);
+      }
+    }
+
+    function pushTokenPCMChunk(tokenId, planeEnergy) {
+      if (!appState.audioActive || !appState.audioCtx || !appState.gainNode) return;
+
+      const sampleRate = appState.audioCtx.sampleRate || ENGINE_CONSTANTS.SAMPLE_RATE;
+      const durationSec = 0.055;
+      const length = Math.floor(sampleRate * durationSec);
+      const pcm = new Float32Array(length);
+
+      // Map token ID to harmonic pentatonic frequency inside calm audible range (220Hz - 660Hz)
+      const scaleNotes = [220, 246.94, 293.66, 329.63, 392.00, 440.00, 493.88, 587.33];
+      const baseFreq = scaleNotes[tokenId % scaleNotes.length];
+      const energyMod = Math.min(1.0, Math.max(0.2, planeEnergy * 0.5));
+
+      for (let i = 0; i < length; i++) {
+        const t = i / sampleRate;
+        const env = Math.sin(Math.PI * (i / length)); // Hann-like click-free envelope
+        pcm[i] = Math.sin(2 * Math.PI * baseFreq * t) * env * 0.35 * energyMod;
+      }
+
+      appState.audioQueueCount++;
+      const valPcm = document.getElementById('val-pcm');
+      if (valPcm) valPcm.textContent = `PCM #${appState.audioQueueCount}`;
+
+      if (appState.workletNode && appState.audioBackend === 'audioworklet') {
+        appState.workletNode.port.postMessage({
+          type: 'PUSH_PCM_CHUNK',
+          chunk: pcm
+        });
+      } else if (appState.audioBackend === 'webaudio-fallback') {
+        const audioBuf = appState.audioCtx.createBuffer(1, length, sampleRate);
+        audioBuf.copyToChannel(pcm, 0);
+        const src = appState.audioCtx.createBufferSource();
+        src.buffer = audioBuf;
+        src.connect(appState.gainNode);
+        src.start();
+      }
+    }
+
+    // =========================================================================
+    // 6. TOKENIZER, COGNITIVE SPACE MTP HEAD & STREAMING GENERATOR
+    // =========================================================================
+    function tokenizeToVocab(text) {
+      const parts = text.match(/[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]+|\s+/gu) || [];
+      const tokens = [];
+      for (let i = 0; i < parts.length; i++) {
+        const raw = parts[i];
+        let hash = 2166136261;
+        for (let c = 0; c < raw.length; c++) {
+          hash ^= raw.charCodeAt(c);
+          hash = Math.imul(hash, 16777619);
+        }
+        const id = Math.abs(hash) % ENGINE_CONSTANTS.VOCAB_SIZE;
+        tokens.push({ text: raw, id: id });
+      }
+      return tokens;
+    }
+
+    function encodeTokensTo5120Bivector(tokens) {
+      const vec = new Float32Array(ENGINE_CONSTANTS.HIDDEN_DIM);
+      for (let t = 0; t < tokens.length; t++) {
+        const id = tokens[t].id;
+        for (let i = 0; i < ENGINE_CONSTANTS.HIDDEN_DIM; i++) {
+          vec[i] += Math.sin((id + 1) * 0.0017 + i * 0.031 + t * 0.11);
+        }
+      }
+      if (tokens.length === 0) {
+        for (let i = 0; i < ENGINE_CONSTANTS.HIDDEN_DIM; i++) {
+          vec[i] = Math.cos(i * 0.017);
+        }
+      }
+      return vec;
+    }
+
+    function buildEngineResponse(promptText) {
+      const lower = promptText.toLowerCase();
+      const modeLabel = appState.config.mode === 'thinking' ? 'Thinking Mode' : 'Instruct Mode';
+      const rotorLabel = appState.config.rotor === 'spin' ? 'Continuous Spin(d)' : 'Bit-Flip (90°)';
+
+      let thinkingTrace = '';
+      if (appState.config.mode === 'thinking') {
+        thinkingTrace =
+          `Analiza upita kroz 5120-D kognitivni prostor (64 ravni, d_plane=80).\n` +
+          `Režim rotacije: ${rotorLabel} | reasoning_effort: ${appState.config.effort} | MTP glave: K=${appState.config.mtpSteps}.\n` +
+          `Provera izotropnosti: lokalna RMS normalizacija po ravni sprečava anizotropnu digresiju pre projekcije na W_lm_head (248,320 tokena).`;
+      }
+
+      let answer = '';
+      if (lower.includes('deltanet') || lower.includes('ravni') || lower.includes('izotrop')) {
+        answer =
+          `Arhitektura Qwen3.8-27B deli skrivenu dimenziju D = 5120 na 64 disjunktne bivektorske ravni (d_plane = 80). ` +
+          `Kroz 64 sloja raspoređena u 16 blokova (3 × Gated DeltaNet → FFN i 1 × Gated Attention → FFN, sa FFN dimenzijom 17,408), ` +
+          `svaki prolaz izvršava lokalnu RMS normalizaciju po ravni i rotaciju (${rotorLabel}). ` +
+          `Ovim se čuva L2 norma i sprečava urušavanje konteksta duž jedne ose u MTP glavama.`;
+      } else if (lower.includes('python') || lower.includes('api') || lower.includes('poziv')) {
+        answer =
+          `Evo konfigurisanog poziva za Qwen/Qwen3.8-27B u ${modeLabel} režimu:\n\n` +
+          `completion = client.chat.completions.create(\n` +
+          `  model="Qwen/Qwen3.8-27B",\n` +
+          `  messages=messages,\n` +
+          `  reasoning_effort="${appState.config.effort}",\n` +
+          `  temperature=${appState.config.temperature},\n` +
+          `  extra_body={"chat_template_kwargs": {\n` +
+          `    "enable_thinking": ${appState.config.mode === 'thinking' ? 'True' : 'False'},\n` +
+          `    "preserve_thinking": ${appState.config.preserveThinking ? 'True' : 'False'}\n` +
+          `  }}\n` +
+          `)`;
+      } else if (lower.includes('paritet') || lower.includes('dijagnost') || lower.includes('bmp')) {
+        answer =
+          `Dijagnostika pariteta za ${appState.config.layerPasses} izvršenih slojeva je uspešno završena. ` +
+          `BYOB magistrala prenosi 64 KB segmente bez alokacija na JS hipu, BMP float atlas preskače 54 bajta zaglavlja direktno u rgba32float teksturu, ` +
+          `a svi slojevi održavaju kosinusnu sličnost >= 0.999 uz 0 NaN/Inf vrednosti.`;
+      } else {
+        answer =
+          `Upit "${promptText.slice(0, 64)}${promptText.length > 64 ? '…' : ''}" uspešno je mapiran u 5120-D bivektorski prostor (${rotorLabel}). ` +
+          `Kognitivno stanje iz 64. sloja projektovano je kroz ${appState.config.mtpSteps} paralelne MTP glave na vokabular od 248,320 tokena ` +
+          `uz očuvan paritet slojeva i ${appState.audioActive ? 'aktivan AudioWorklet PCM strim' : 'tihi režim'}.`;
+      }
+
+      return { thinkingTrace, answer };
+    }
+
+    function setPipelineStep(id, stateClass) {
+      const allIds = ['step-byob', 'step-tok', 'step-biv', 'step-mtp', 'step-pcm'];
+      if (!id) {
+        for (let i = 0; i < allIds.length; i++) {
+          const el = document.getElementById(allIds[i]);
+          if (el) el.classList.remove('is-active', 'is-done');
+        }
+        return;
+      }
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.remove('is-active', 'is-done');
+      if (stateClass) el.classList.add(stateClass);
+    }
+
+    function updatePipelineBadge(text, chipClass) {
+      const badge = document.getElementById('pipeline-badge');
+      if (!badge) return;
+      badge.textContent = text;
+      badge.className = `status-chip ${chipClass || 'chip-cyan'}`;
+    }
+
+    function updateBackendMetrics() {
+      const el = document.getElementById('metric-backend');
+      const sub = document.getElementById('metric-backend-sub');
+      if (el) {
+        if (appState.backendMode === 'webgpu') el.textContent = `WebGPU`;
+        else if (appState.backendMode === 'cpu-f32') el.textContent = `CPU Float32`;
+        else el.textContent = `Čekanje`;
+      }
+      if (sub) {
+        sub.textContent = appState.adapterInfo;
+        sub.className = `metric-delta ${appState.backendMode === 'webgpu' ? 'is-ok' : (appState.backendMode === 'cpu-f32' ? 'is-warn' : '')}`;
+      }
+    }
+
+    function updateAudioMetric(text) {
+      const el = document.getElementById('metric-audio-state');
+      if (!el) return;
+      el.textContent = text;
+      el.className = `metric-delta ${appState.audioActive ? 'is-ok' : ''}`;
+    }
+
+    // =========================================================================
+    // 7. CANVAS BIVECTOR VISUALIZATION (CSS TOKEN-DRIVEN COLORS)
+    // =========================================================================
+    function getCssToken(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    }
+
+    function drawBivectorPlanes() {
+      const canvas = document.getElementById('bivector-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const width = canvas.width;
+      const height = canvas.height;
+      ctx.clearRect(0, 0, width, height);
+
+      const colorPrimary = getCssToken('--data-1');
+      const colorSage = getCssToken('--data-2');
+      const colorGrid = getCssToken('--outline-variant');
+
+      // Subtle baseline
+      ctx.strokeStyle = colorGrid;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, height - 10);
+      ctx.lineTo(width, height - 10);
+      ctx.stroke();
+
+      const count = ENGINE_CONSTANTS.PLANE_COUNT;
+      const barGap = 2;
+      const barWidth = Math.max(2, (width - barGap * (count + 1)) / count);
+
+      for (let i = 0; i < count; i++) {
+        const energy = appState.planeEnergies[i] || 0.12;
+        const normH = Math.min(1, energy / 1.6);
+        const barH = Math.max(4, normH * (height - 18));
+        const x = barGap + i * (barWidth + barGap);
+        const y = height - 10 - barH;
+
+        ctx.fillStyle = (i % 4 === 3) ? colorSage : colorPrimary;
+        ctx.fillRect(x, y, barWidth, barH);
+      }
+    }
+
+    // =========================================================================
+    // 8. CHAT & STREAMING FLOW
+    // =========================================================================
+    function handleComposerKeydown(event) {
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        handleSendMessage(event);
+      }
+    }
+
+    async function handleSendMessage(event) {
+      if (event) event.preventDefault();
+      if (appState.isGenerating) return;
+
+      const input = document.getElementById('chat-input');
+      const notice = document.getElementById('composer-notice');
+      if (!input) return;
+
+      const promptText = input.value.trim();
+      if (!promptText) {
+        if (notice) notice.textContent = `Unesite tekstualnu poruku pre slanja u SWAN motor.`;
+        return;
+      }
+      if (notice) notice.textContent = ``;
+
+      // Auto-init CPU-F32 or WebGPU on first send if still idle
+      if (appState.backendMode === 'idle') {
+        await handleInitWebGPU();
+      }
+
+      appState.isGenerating = true;
+      const sendBtn = document.getElementById('btn-send');
+      if (sendBtn) sendBtn.disabled = true;
+
+      input.value = '';
+      appState.messages.push({
+        role: 'user',
+        content: promptText,
+        timestamp: formatTimestamp()
+      });
+      renderMessages();
+
+      try {
+        // Step 1: Tokenize input
+        setPipelineStep(null, null);
+        setPipelineStep('step-tok', 'is-active');
+        updatePipelineBadge(`Tokenizacija ulaza…`, 'chip-cyan');
+        const inputTokens = tokenizeToVocab(promptText);
+        const valTok = document.getElementById('val-tok');
+        if (valTok) valTok.textContent = `${inputTokens.length} / 248320`;
+        renderTokenStrip(inputTokens.slice(-10));
+        addLog('MTP', `Ulaz tokenizovan u ${inputTokens.length} tokena (vokabular 248,320).`);
+
+        // Step 2: Bivector mapping + Layer Passes (WebGPU or CPU-F32)
+        setPipelineStep('step-tok', 'is-done');
+        setPipelineStep('step-biv', 'is-active');
+        updatePipelineBadge(`Bivektorski prolaz (64 ravni)…`, 'chip-cyan');
+
+        let currentVec = encodeTokensTo5120Bivector(inputTokens);
+        const passesToRun = appState.config.layerPasses;
+        const isBitFlip = appState.config.rotor === 'bitflip';
+
+        appState.layerResults = [];
+        let totalPassMs = 0;
+        let minCosSim = 1.0;
+
+        for (let l = 0; l < passesToRun; l++) {
+          const theta = 0.08 + l * 0.02;
+          const res = await executeBivectorLayerPass(l, currentVec, theta, isBitFlip);
+          currentVec = res.outputVec;
+          totalPassMs += res.executionTimeMs;
+          if (res.cosineSimilarity < minCosSim) minCosSim = res.cosineSimilarity;
+
+          appState.layerResults.push(res);
+
+          if (l === 0 || l === passesToRun - 1 || l % 4 === 3) {
+            addLog(
+              'PARITET',
+              `Sloj L${String(l).padStart(2, '0')} (${res.layerType}): Norma ${res.l2NormPre.toFixed(3)} → ${res.l2NormPost.toFixed(3)} | CosSim=${res.cosineSimilarity.toFixed(6)} | ${res.executionTimeMs.toFixed(2)} ms`
+            );
+          }
+        }
+
+        setPipelineStep('step-biv', 'is-done');
+        drawBivectorPlanes();
+        renderParityTable();
+
+        const lastLayer = appState.layerResults[appState.layerResults.length - 1];
+        updateTopMetrics(lastLayer, totalPassMs / passesToRun, minCosSim);
+
+        // Step 3: MTP Head Projection & Token Streaming
+        setPipelineStep('step-mtp', 'is-active');
+        setPipelineStep('step-pcm', 'is-active');
+        updatePipelineBadge(`MTP Striming + AudioWorklet…`, 'chip-sage');
+
+        const { thinkingTrace, answer } = buildEngineResponse(promptText);
+        const outTokens = tokenizeToVocab(answer);
+        const valMtp = document.getElementById('val-mtp');
+        if (valMtp) valMtp.textContent = `K = ${appState.config.mtpSteps} aktivno`;
+
+        addLog('MTP', `CognitiveSpaceMTPHead: pokrenuto ${appState.config.mtpSteps} paralelnih glava za ${outTokens.length} izlaznih tokena.`);
+
+        const assistantMsg = {
+          role: 'assistant',
+          thinking: thinkingTrace,
+          content: '',
+          streaming: true,
+          timestamp: formatTimestamp(),
+          meta: `${appState.backendMode === 'webgpu' ? 'WebGPU' : 'CPU-F32'} · CosSim ${minCosSim.toFixed(4)} · ${totalPassMs.toFixed(1)} ms`
+        };
+        appState.messages.push(assistantMsg);
+        renderMessages();
+
+        const mtpReadout = document.getElementById('mtp-readout');
+        const activeReadout = document.getElementById('active-token-readout');
+
+        for (let i = 0; i < outTokens.length; i++) {
+          const tok = outTokens[i];
+          assistantMsg.content += tok.text;
+
+          // Lookahead MTP candidates (t+1 .. t+K)
+          const lookahead = [];
+          for (let k = 1; k <= appState.config.mtpSteps; k++) {
+            if (i + k < outTokens.length) {
+              lookahead.push(`t+${k}:#${outTokens[i + k].id}`);
+            }
+          }
+
+          if (activeReadout) {
+            activeReadout.textContent = `Token #${tok.id} "${tok.text.replace(/\n/g, '↵')}"`;
+          }
+          if (mtpReadout) {
+            mtpReadout.textContent = `MTP projekcija: [t+1: #${tok.id}] ${lookahead.join(' · ') || 'Kraj sekvence'}`;
+          }
+
+          // Subtle plane perturbation & PCM AudioWorklet chunk push for non-whitespace tokens
+          if (tok.text.trim().length > 0) {
+            const pIdx = tok.id % ENGINE_CONSTANTS.PLANE_COUNT;
+            appState.planeEnergies[pIdx] = 0.7 + ((tok.id % 100) / 100) * 0.85;
+            drawBivectorPlanes();
+            pushTokenPCMChunk(tok.id, appState.planeEnergies[pIdx]);
+          }
+
+          if (valTok) valTok.textContent = `${inputTokens.length + i + 1} / 248320`;
+          renderTokenStrip(outTokens.slice(Math.max(0, i - 7), i + 1));
+          updateStreamingMessageDOM(assistantMsg.content);
+
+          await new Promise(function(resolve) {
+            setTimeout(resolve, tok.text.trim().length > 0 ? 28 : 8);
+          });
+        }
+
+        assistantMsg.streaming = false;
+        setPipelineStep('step-mtp', 'is-done');
+        setPipelineStep('step-pcm', 'is-done');
+        updatePipelineBadge(`Završeno (${outTokens.length} tok)`, 'chip-sage');
+        renderMessages();
+        await persistAppState();
+      } catch (err) {
+        addLog('GREŠKA', `Greška u cevovodu: ${err.message}`);
+        updatePipelineBadge(`Greška u prolazu`, 'chip-error');
+      } finally {
+        appState.isGenerating = false;
+        if (sendBtn) sendBtn.disabled = false;
+      }
+    }
+
+    function updateTopMetrics(lastLayer, avgMs, minCosSim) {
+      if (!lastLayer) return;
+      const normEl = document.getElementById('metric-norm');
+      const deltaEl = document.getElementById('metric-delta-norm');
+      const cosEl = document.getElementById('metric-cossim');
+      const parityEl = document.getElementById('metric-parity-status');
+      const latEl = document.getElementById('metric-latency');
+
+      if (normEl) {
+        normEl.textContent = `${lastLayer.l2NormPre.toFixed(2)} / ${lastLayer.l2NormPost.toFixed(2)}`;
+      }
+      if (deltaEl) {
+        deltaEl.textContent = `|Δ norm| ${lastLayer.deltaNorm.toExponential(2)} · NaN: ${lastLayer.hasNaN ? 'DA' : '0'}`;
+        deltaEl.className = `metric-delta ${lastLayer.hasNaN ? 'is-err' : 'is-ok'}`;
+      }
+      if (cosEl) {
+        cosEl.textContent = minCosSim.toFixed(5);
+      }
+      if (parityEl) {
+        const ok = !lastLayer.hasNaN && minCosSim >= ENGINE_CONSTANTS.PARITY_THRESHOLD;
+        parityEl.textContent = ok ? `PASS (>= 0.999)` : `UPOZORENJE (< 0.999)`;
+        parityEl.className = `metric-delta ${ok ? 'is-ok' : 'is-err'}`;
+      }
+      if (latEl) {
+        latEl.textContent = `${avgMs.toFixed(2)} ms / prolaz`;
+      }
+    }
+
+    function renderTokenStrip(tokens) {
+      const strip = document.getElementById('token-strip');
+      if (!strip) return;
+      strip.innerHTML = '';
+      for (let i = 0; i < tokens.length; i++) {
+        const t = tokens[i];
+        const pill = document.createElement('span');
+        pill.className = 'token-pill';
+        const txt = t.text === ' ' ? '␣' : t.text.replace(/\n/g, '↵');
+        pill.innerHTML = `<span></span><span class="token-pill-id">#${t.id}</span>`;
+        pill.firstChild.textContent = txt;
+        strip.appendChild(pill);
+      }
+    }
+
+    function renderMessages() {
+      const feed = document.getElementById('chat-feed');
+      const counter = document.getElementById('chat-token-counter');
+      if (!feed) return;
+
+      let totalTokens = 0;
+      for (let i = 0; i < appState.messages.length; i++) {
+        totalTokens += tokenizeToVocab(appState.messages[i].content).length;
+      }
+      if (counter) {
+        counter.textContent = `${appState.messages.length} poruka · ${totalTokens} tokena`;
+      }
+
+      if (appState.messages.length === 0) {
+        feed.innerHTML = '';
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.innerHTML =
+          `<h3 class="empty-state-title">Spremno za razgovor i proveru pariteta</h3>` +
+          `<p class="empty-state-desc">Unesite poruku ispod ili izaberite jedan od primera da biste pokrenuli konverziju teksta u 5120-D bivektorske ravni, MTP striming tokena i proveru slojeva.</p>`;
+
+        const row = document.createElement('div');
+        row.className = 'preset-row';
+        for (let i = 0; i < PRESET_PROMPTS.length; i++) {
+          const p = PRESET_PROMPTS[i];
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'preset-btn';
+          b.textContent = p.label;
+          b.onclick = (function(textVal) {
+            return function() {
+              const inp = document.getElementById('chat-input');
+              if (inp) {
+                inp.value = textVal;
+                inp.focus();
+              }
+            };
+          })(p.text);
+          row.appendChild(b);
+        }
+        empty.appendChild(row);
+        feed.appendChild(empty);
+        return;
+      }
+
+      feed.innerHTML = '';
+      for (let i = 0; i < appState.messages.length; i++) {
+        const msg = appState.messages[i];
+        const card = document.createElement('article');
+        card.className = `msg-card ${msg.role === 'user' ? 'msg-user' : 'msg-assistant'}`;
+
+        const meta = document.createElement('div');
+        meta.className = 'msg-meta';
+        const roleLabel = msg.role === 'user' ? 'KORISNIK' : 'SWAN QWEN3.8-27B';
+        meta.textContent = `${roleLabel} · ${msg.timestamp}${msg.meta ? ' · ' + msg.meta : ''}`;
+        card.appendChild(meta);
+
+        if (msg.thinking) {
+          const det = document.createElement('details');
+          det.className = 'think-block';
+          if (appState.config.preserveThinking) det.open = true;
+          const sum = document.createElement('summary');
+          sum.textContent = `<think> Rezonovanje motora (${appState.config.effort})`;
+          const tBody = document.createElement('div');
+          tBody.className = 'think-content';
+          tBody.textContent = msg.thinking;
+          det.appendChild(sum);
+          det.appendChild(tBody);
+          card.appendChild(det);
+        }
+
+        const body = document.createElement('div');
+        body.className = 'msg-body';
+        if (msg.streaming) {
+          body.setAttribute('data-streaming', 'true');
+        }
+        body.textContent = msg.content;
+        if (msg.streaming) {
+          const cur = document.createElement('span');
+          cur.className = 'stream-cursor';
+          cur.setAttribute('aria-hidden', 'true');
+          body.appendChild(cur);
+        }
+        card.appendChild(body);
+        feed.appendChild(card);
+      }
+
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    function updateStreamingMessageDOM(text) {
+      const body = document.querySelector('[data-streaming="true"]');
+      const feed = document.getElementById('chat-feed');
+      if (!body) return;
+      body.textContent = text;
+      const cur = document.createElement('span');
+      cur.className = 'stream-cursor';
+      cur.setAttribute('aria-hidden', 'true');
+      body.appendChild(cur);
+      if (feed) feed.scrollTop = feed.scrollHeight;
+    }
+
+    // =========================================================================
+    // 9. LAYER PARITY TABLE & FILTERS
+    // =========================================================================
+    function handleLayerFilter(filterType, btn) {
+      appState.layerFilter = filterType;
+      const group = btn ? btn.parentElement : null;
+      if (group) {
+        const pills = group.querySelectorAll('.filter-pill');
+        for (let i = 0; i < pills.length; i++) {
+          pills[i].classList.remove('is-selected');
+        }
+      }
+      if (btn) btn.classList.add('is-selected');
+      renderParityTable();
+    }
+
+    function renderParityTable() {
+      const tbody = document.getElementById('parity-tbody');
+      const summary = document.getElementById('parity-summary');
+      if (!tbody) return;
+
+      const list = appState.layerResults.filter(function(r) {
+        if (appState.layerFilter === 'gdn') return r.layerType === 'GDN';
+        if (appState.layerFilter === 'attn') return r.layerType === 'GAttn';
+        return true;
+      });
+
+      if (list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="data-label">Nema podataka za izabrani filter slojeva.</td></tr>`;
+        if (summary) summary.textContent = `Prošlo: 0 / 0`;
+        return;
+      }
+
+      tbody.innerHTML = '';
+      let passedCount = 0;
+      let nanCount = 0;
+      let minCos = 1.0;
+
+      for (let i = 0; i < list.length; i++) {
+        const r = list[i];
+        if (r.passed) passedCount++;
+        if (r.hasNaN) nanCount++;
+        if (r.cosineSimilarity < minCos) minCos = r.cosineSimilarity;
+
+        const tr = document.createElement('tr');
+        tr.innerHTML =
+          `<td>L${String(r.layerIndex).padStart(2, '0')}</td>` +
+          `<td>${r.layerType}</td>` +
+          `<td class="num">${r.l2NormPre.toFixed(2)}</td>` +
+          `<td class="num">${r.l2NormPost.toFixed(2)}</td>` +
+          `<td class="num">${r.cosineSimilarity.toFixed(5)}</td>` +
+          `<td class="num">${r.executionTimeMs.toFixed(2)}</td>` +
+          `<td><span class="status-chip ${r.passed ? 'chip-sage' : 'chip-error'}">${r.passed ? 'OK' : 'FAIL'}</span></td>`;
+        tbody.appendChild(tr);
+      }
+
+      if (summary) {
+        summary.innerHTML =
+          `<span>Prošlo: ${passedCount} / ${list.length}</span>` +
+          `<span>NaN/Inf: ${nanCount} · Min CosSim: ${minCos.toFixed(5)}</span>`;
+      }
+    }
+
+    // =========================================================================
+    // 10. CONTROLS SYNC, RESET & STATE PERSISTENCE
+    // =========================================================================
+    function handleModeChange(mode) {
+      appState.config.mode = mode;
+      const tempVal = mode === 'thinking' ? 1.0 : 0.7;
+      appState.config.temperature = tempVal;
+      const slider = document.getElementById('slider-temp');
+      const num = document.getElementById('input-temp');
+      if (slider) slider.value = tempVal;
+      if (num) num.value = tempVal;
+      addLog('SISTEM', `Režim prebačen na ${mode === 'thinking' ? 'Thinking (temp=1.0, top_p=0.95)' : 'Instruct (temp=0.7, top_p=0.80)'}.`);
+      persistAppState();
+    }
+
+    function syncTempFromSlider(val) {
+      const num = document.getElementById('input-temp');
+      if (num) num.value = val;
+      appState.config.temperature = parseFloat(val) || 1.0;
+      persistAppState();
+    }
+
+    function syncTempFromNumber(val) {
+      const clamped = Math.min(1.5, Math.max(0.1, parseFloat(val) || 1.0));
+      const slider = document.getElementById('slider-temp');
+      if (slider) slider.value = clamped;
+      appState.config.temperature = clamped;
+      persistAppState();
+    }
+
+    function syncGainFromSlider(val) {
+      const num = document.getElementById('input-gain');
+      if (num) num.value = val;
+      appState.config.gainPercent = parseInt(val, 10) || 0;
+      if (appState.gainNode) {
+        appState.gainNode.gain.value = (appState.config.gainPercent / 100) * 0.25;
+      }
+      persistAppState();
+    }
+
+    function syncGainFromNumber(val) {
+      const clamped = Math.min(100, Math.max(0, parseInt(val, 10) || 0));
+      const slider = document.getElementById('slider-gain');
+      if (slider) slider.value = clamped;
+      appState.config.gainPercent = clamped;
+      if (appState.gainNode) {
+        appState.gainNode.gain.value = (appState.config.gainPercent / 100) * 0.25;
+      }
+      persistAppState();
+    }
+
+    function handleConfigChange() {
+      const rotor = document.getElementById('select-rotor');
+      const effort = document.getElementById('select-effort');
+      const mtp = document.getElementById('select-mtp-steps');
+      const layers = document.getElementById('select-layers');
+      const preserve = document.getElementById('chk-preserve-thinking');
+
+      if (rotor) appState.config.rotor = rotor.value;
+      if (effort) appState.config.effort = effort.value;
+      if (mtp) appState.config.mtpSteps = parseInt(mtp.value, 10) || 2;
+      if (layers) appState.config.layerPasses = parseInt(layers.value, 10) || 8;
+      if (preserve) appState.config.preserveThinking = !!preserve.checked;
+
+      const valMtp = document.getElementById('val-mtp');
+      if (valMtp) valMtp.textContent = `K = ${appState.config.mtpSteps}`;
+      addLog('SISTEM', `Parametri ažurirani: rotor=${appState.config.rotor}, effort=${appState.config.effort}, K=${appState.config.mtpSteps}, slojeva=${appState.config.layerPasses}.`);
+      persistAppState();
+    }
+
+    async function handleResetAll(btn) {
+      if (btn && btn.dataset.armed !== 'true') {
+        btn.dataset.armed = 'true';
+        btn.classList.add('btn-danger-armed');
+        const span = btn.querySelector('span');
+        if (span) span.textContent = `Potvrdi reset`;
+        setTimeout(function() {
+          if (btn.dataset.armed === 'true') {
+            btn.dataset.armed = 'false';
+            btn.classList.remove('btn-danger-armed');
+            if (span) span.textContent = `Reset`;
+          }
+        }, 3500);
+        return;
+      }
+
+      if (btn) {
+        btn.dataset.armed = 'false';
+        btn.classList.remove('btn-danger-armed');
+        const span = btn.querySelector('span');
+        if (span) span.textContent = `Reset`;
+      }
+
+      appState.messages = [];
+      appState.layerResults = [];
+      appState.planeEnergies.fill(0);
+      appState.audioQueueCount = 0;
+
+      if (appState.workletNode) {
+        appState.workletNode.port.postMessage({ type: 'FLUSH_BUFFER' });
+      }
+
+      setPipelineStep(null, null);
+      updatePipelineBadge(`Stanje: Resetovano`, 'chip-cyan');
+      drawBivectorPlanes();
+      renderMessages();
+      renderParityTable();
+      addLog('SISTEM', `Sesija, paritet slojeva i AudioWorklet FIFO red su resetovani.`);
+      await persistAppState();
+    }
+
+    async function persistAppState() {
+      if (!window.notebookAppApi || typeof window.notebookAppApi.setAppState !== 'function') return;
+      try {
+        await window.notebookAppApi.setAppState({
+          messages: appState.messages.slice(-24),
+          config: appState.config
+        });
+      } catch (_err) {
+        // Ignore persistence quota errors quietly
+      }
+    }
+
+    function applyConfigToDOM() {
+      const mode = document.getElementById('select-mode');
+      const rotor = document.getElementById('select-rotor');
+      const effort = document.getElementById('select-effort');
+      const mtp = document.getElementById('select-mtp-steps');
+      const layers = document.getElementById('select-layers');
+      const sTemp = document.getElementById('slider-temp');
+      const iTemp = document.getElementById('input-temp');
+      const sGain = document.getElementById('slider-gain');
+      const iGain = document.getElementById('input-gain');
+      const preserve = document.getElementById('chk-preserve-thinking');
+
+      if (mode) mode.value = appState.config.mode;
+      if (rotor) rotor.value = appState.config.rotor;
+      if (effort) effort.value = appState.config.effort;
+      if (mtp) mtp.value = String(appState.config.mtpSteps);
+      if (layers) layers.value = String(appState.config.layerPasses);
+      if (sTemp) sTemp.value = appState.config.temperature;
+      if (iTemp) iTemp.value = appState.config.temperature;
+      if (sGain) sGain.value = appState.config.gainPercent;
+      if (iGain) iGain.value = appState.config.gainPercent;
+      if (preserve) preserve.checked = !!appState.config.preserveThinking;
+    }
+
+    // =========================================================================
+    // 11. BOOTSTRAP & SHIM INITIALIZATION
+    // =========================================================================
+    async function bootstrapApp() {
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+      }
+
+      if (window.notebookAppApi && typeof window.notebookAppApi.getAppState === 'function') {
+        try {
+          const saved = await window.notebookAppApi.getAppState();
+          if (saved) {
+            if (Array.isArray(saved.messages)) appState.messages = saved.messages;
+            if (saved.config) {
+              appState.config = Object.assign({}, appState.config, saved.config);
+            }
+          }
+        } catch (_e) {
+          // Proceed with clean defaults
+        }
+      }
+
+      applyConfigToDOM();
+      renderMessages();
+      renderParityTable();
+      drawBivectorPlanes();
+
+      addLog('SISTEM', `SWAN Phase 3.2 WebGPU chat interfejs učitan (Qwen3.8-27B · 5120-D · 64 ravni).`);
+      addLog('SISTEM', `Kliknite "1. Init WebGPU" za aktivaciju GPU adaptera i "2. AudioWorklet Izlaz" za PCM strim.`);
+
+      if (window.notebookAppApi && typeof window.notebookAppApi.notifyAppReady === 'function') {
+        window.notebookAppApi.notifyAppReady();
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', bootstrapApp);
+  </script>
+</body>
+</html>

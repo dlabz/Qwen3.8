@@ -1,0 +1,2942 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="artifact-type" content="dashboard">
+  <meta name="design-style" content="aurora">
+  <title>Inspektor bivektorskih ravni — Qwen3.8-27B WebGPU</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: dark;
+
+      /* Page and surfaces: deep oceanic slate steps */
+      --background: #0c1214;
+      --surface-container-low: #111a1e;
+      --surface-container: #152024;
+      --surface-container-high: #1c2a30;
+
+      /* Text */
+      --on-surface: #edf3f5;
+      --on-surface-variant: #94a8b0;
+
+      /* Borders */
+      --outline: #38515c;
+      --outline-variant: #213138;
+
+      /* Accents */
+      --primary: #63c7d6;
+      --on-primary: #081214;
+      --primary-container: #163840;
+      --on-primary-container: #c7f0f7;
+      --secondary: #5d7882;
+      --tertiary: #87d69b;
+      --error: #f27474;
+      --on-error: #1a0606;
+
+      /* Data series, in order of use */
+      --data-1: #63c7d6;
+      --data-2: #87d69b;
+      --data-3: #e8b954;
+      --data-4: #f08c70;
+      --data-context: #415861;
+
+      /* Fonts */
+      --font-headline: 'Instrument Sans', sans-serif;
+      --font-body: 'Plus Jakarta Sans', sans-serif;
+      --font-label: 'Geist Mono', monospace;
+
+      /* Shape */
+      --rounded: 0.5rem;
+      --rounded-lg: 0.75rem;
+      --rounded-full: 9999px;
+
+      /* Style effects */
+      --hairline: 1px solid var(--outline-variant);
+      --hairline-strong: 1px solid var(--outline);
+      --panel-gradient: linear-gradient(180deg, #162226 0%, #111a1e 100%);
+      --heading-tracking: -0.025em;
+      --label-tracking: 0.06em;
+      --sage-tint: color-mix(in srgb, var(--tertiary) 13%, transparent);
+      --cyan-tint: color-mix(in srgb, var(--primary) 13%, transparent);
+      --error-tint: color-mix(in srgb, var(--error) 14%, transparent);
+      --warning-tint: color-mix(in srgb, var(--data-3) 14%, transparent);
+      --sage-border: 1px solid color-mix(in srgb, var(--tertiary) 35%, transparent);
+      --cyan-border: 1px solid color-mix(in srgb, var(--primary) 38%, transparent);
+      --error-border: 1px solid color-mix(in srgb, var(--error) 40%, transparent);
+      --warning-border: 1px solid color-mix(in srgb, var(--data-3) 40%, transparent);
+
+      /* Shared tokens */
+      --positive: var(--tertiary);
+      --warning: var(--data-3);
+      --focus: var(--primary);
+
+      /* Dashboard type scale */
+      --display-size: clamp(1.65rem, 1.35rem + 1.1vw, 2.2rem);
+      --headline-size: clamp(1.1875rem, 1.05rem + 0.45vw, 1.4rem);
+      --subhead-size: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
+      --body-size: clamp(0.9375rem, 0.9rem + 0.15vw, 1rem);
+      --label-size: 0.75rem;
+
+      /* Spacing scale */
+      --space-xs: 0.25rem;
+      --space-sm: 0.5rem;
+      --space-md: 1rem;
+      --space-lg: 1.5rem;
+      --space-xl: 2.5rem;
+      --space-2xl: 4rem;
+      --space-3xl: 6rem;
+
+      /* Motion */
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+      --dur-micro: 120ms;
+      --dur-short: 220ms;
+      --dur-long: 420ms;
+    }
+
+    /* Base reset */
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      overflow-x: clip;
+      margin: 0;
+      padding: 0;
+      background-color: var(--background);
+      color: var(--on-surface);
+      font-family: var(--font-body);
+      font-size: var(--body-size);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    header { position: static !important; }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    .page-grid {
+      display: grid;
+      gap: var(--space-lg);
+      padding: var(--space-lg);
+      max-width: 1440px;
+      margin: 0 auto;
+      overflow: hidden;
+    }
+    .page-grid * { min-width: 0; }
+
+    /* Focus visibility */
+    :focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    /* Header */
+    .dash-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: var(--space-md);
+      padding-bottom: var(--space-md);
+      border-bottom: var(--hairline);
+    }
+    .header-copy {
+      max-width: 68ch;
+      display: grid;
+      gap: var(--space-xs);
+    }
+    .title {
+      margin: 0;
+      font-family: var(--font-headline);
+      font-size: var(--display-size);
+      font-weight: 600;
+      letter-spacing: var(--heading-tracking);
+      line-height: 1.12;
+      color: var(--on-surface);
+    }
+    .lede {
+      margin: 0;
+      color: var(--on-surface-variant);
+      font-size: var(--body-size);
+      max-width: 65ch;
+    }
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-sm);
+      align-items: center;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-xs);
+      min-height: 44px;
+      padding: var(--space-xs) var(--space-md);
+      border-radius: var(--rounded);
+      border: var(--hairline-strong);
+      background-color: var(--surface-container);
+      color: var(--on-surface);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 500;
+      letter-spacing: var(--label-tracking);
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background-color var(--dur-micro) var(--ease-out),
+                  transform var(--dur-micro) var(--ease-out),
+                  box-shadow var(--dur-micro) var(--ease-out);
+    }
+    .btn:hover:not(:disabled) {
+      background-color: var(--surface-container-high);
+    }
+    .btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background-color: var(--primary);
+      color: var(--on-primary);
+      border-color: var(--primary);
+      font-weight: 600;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background-color: var(--on-primary-container);
+    }
+    .btn-compact {
+      min-height: 38px;
+      padding: var(--space-xs) var(--space-sm);
+    }
+    .btn-danger-armed {
+      background-color: var(--error-tint);
+      color: var(--error);
+      border: var(--error-border);
+    }
+
+    /* Tonal mineral panels */
+    .panel {
+      background: var(--panel-gradient);
+      border: var(--hairline);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-lg);
+      display: grid;
+      gap: var(--space-md);
+      align-content: start;
+    }
+    .panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: var(--space-sm);
+    }
+    .panel-title {
+      margin: 0;
+      font-family: var(--font-headline);
+      font-size: var(--headline-size);
+      font-weight: 600;
+      letter-spacing: var(--heading-tracking);
+      line-height: 1.2;
+      color: var(--on-surface);
+    }
+    .panel-sub {
+      margin: var(--space-xs) 0 0 0;
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+      font-family: var(--font-body);
+    }
+    .data-label {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 500;
+      letter-spacing: var(--label-tracking);
+      text-transform: uppercase;
+      color: var(--on-surface-variant);
+      display: block;
+    }
+
+    /* Status chips */
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-xs);
+      border-radius: var(--rounded);
+      padding: var(--space-xs) var(--space-sm);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 500;
+      letter-spacing: var(--label-tracking);
+      text-transform: uppercase;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .chip-sage {
+      background: var(--sage-tint);
+      color: var(--tertiary);
+      border: var(--sage-border);
+    }
+    .chip-cyan {
+      background: var(--cyan-tint);
+      color: var(--primary);
+      border: var(--cyan-border);
+    }
+    .chip-warn {
+      background: var(--warning-tint);
+      color: var(--warning);
+      border: var(--warning-border);
+    }
+    .chip-error {
+      background: var(--error-tint);
+      color: var(--error);
+      border: var(--error-border);
+    }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+      gap: var(--space-md);
+    }
+    .kpi-card {
+      background: var(--panel-gradient);
+      border: var(--hairline);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-md) var(--space-lg);
+      display: grid;
+      gap: var(--space-xs);
+      align-content: space-between;
+    }
+    .metric-value {
+      font-family: var(--font-headline);
+      font-size: clamp(1.35rem, 1.15rem + 0.6vw, 1.7rem);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: var(--heading-tracking);
+      line-height: 1.15;
+      color: var(--on-surface);
+    }
+    .metric-delta {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-variant-numeric: tabular-nums;
+      color: var(--on-surface-variant);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+    .delta-positive { color: var(--tertiary); }
+    .delta-warn { color: var(--warning); }
+    .delta-error { color: var(--error); }
+
+    /* Control Deck */
+    .control-deck {
+      display: grid;
+      gap: var(--space-md);
+    }
+    .control-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+      gap: var(--space-md);
+      align-items: end;
+    }
+    .field-group {
+      display: grid;
+      gap: var(--space-xs);
+    }
+    .well {
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      padding: var(--space-sm) var(--space-md);
+    }
+    .input-control, .select-control {
+      width: 100%;
+      min-height: 44px;
+      background-color: var(--background);
+      border: var(--hairline-strong);
+      border-radius: var(--rounded);
+      padding: var(--space-xs) var(--space-sm);
+      color: var(--on-surface);
+      font-family: var(--font-label);
+      font-size: var(--body-size);
+      font-variant-numeric: tabular-nums;
+    }
+    .select-control {
+      padding-right: var(--space-xl);
+    }
+    .slider-pair {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 82px;
+      gap: var(--space-sm);
+      align-items: center;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--primary);
+      min-height: 44px;
+      cursor: pointer;
+    }
+    .nav-btn-pair {
+      display: flex;
+      gap: var(--space-xs);
+      align-items: center;
+    }
+    .segmented {
+      display: inline-flex;
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      padding: 3px;
+      gap: 3px;
+    }
+    .seg-btn {
+      min-height: 38px;
+      padding: var(--space-xs) var(--space-sm);
+      border: none;
+      border-radius: calc(var(--rounded) - 2px);
+      background: transparent;
+      color: var(--on-surface-variant);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      letter-spacing: var(--label-tracking);
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background-color var(--dur-micro) var(--ease-in-out),
+                  color var(--dur-micro) var(--ease-in-out);
+    }
+    .seg-btn.active {
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+    }
+
+    /* 64-Layer Architecture Strip (16 blocks x 4 layers) */
+    .layer-strip-wrap {
+      display: grid;
+      gap: var(--space-xs);
+    }
+    .layer-strip-legend {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+    .legend-items {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-md);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+    }
+    .legend-dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      margin-right: var(--space-xs);
+      vertical-align: middle;
+    }
+    .dot-deltanet { background: var(--data-context); }
+    .dot-attn { background: var(--primary); }
+    .dot-err { background: var(--error); }
+    .dot-pass { background: var(--tertiary); }
+
+    .layer-blocks-grid {
+      display: grid;
+      grid-template-columns: repeat(16, minmax(0, 1fr));
+      gap: 4px;
+    }
+    .block-cluster {
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: 4px;
+      padding: 3px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 2px;
+    }
+    .layer-cell {
+      height: 22px;
+      border: none;
+      border-radius: 2px;
+      background: var(--surface-container-high);
+      cursor: pointer;
+      padding: 0;
+      position: relative;
+      transition: transform var(--dur-micro) var(--ease-out),
+                  background-color var(--dur-micro) var(--ease-out);
+    }
+    .layer-cell.is-attn {
+      background: var(--primary-container);
+      box-shadow: inset 0 -2px 0 var(--primary);
+    }
+    .layer-cell.is-active {
+      background: var(--primary);
+      box-shadow: 0 0 0 1px var(--on-surface);
+      transform: scaleY(1.12);
+    }
+    .layer-cell.has-anomaly {
+      background: var(--error);
+    }
+    .layer-cell.is-verified:not(.is-active):not(.has-anomaly) {
+      box-shadow: inset 0 2px 0 var(--tertiary);
+    }
+
+    /* Main Visual Workspace */
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: var(--space-lg);
+      align-items: start;
+    }
+
+    /* Canvas containers with explicit min-height */
+    .canvas-stage {
+      position: relative;
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      overflow: hidden;
+      min-height: 380px;
+    }
+    .canvas-stage-compact {
+      position: relative;
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      overflow: hidden;
+      min-height: 220px;
+    }
+    .canvas-stage canvas,
+    .canvas-stage-compact canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+    .heatmap-inspector-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-sm);
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      padding: var(--space-sm) var(--space-md);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-variant-numeric: tabular-nums;
+    }
+    .colorbar-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-md);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+    }
+    .colorbar-gradient {
+      flex: 1;
+      min-width: 160px;
+      height: 10px;
+      border-radius: var(--rounded-full);
+      border: var(--hairline);
+      background: linear-gradient(90deg, var(--data-4) 0%, var(--data-context) 35%, var(--background) 50%, var(--primary) 80%, var(--tertiary) 100%);
+    }
+    .cam-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-xs);
+      align-items: center;
+    }
+
+    /* Standing wave & Phase monitor stack */
+    .wave-stack {
+      display: grid;
+      gap: var(--space-md);
+    }
+    .sub-metrics-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+      gap: var(--space-sm);
+    }
+    .mini-stat {
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      padding: var(--space-sm);
+      display: grid;
+      gap: 2px;
+    }
+    .mini-stat-val {
+      font-family: var(--font-label);
+      font-size: var(--subhead-size);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--on-surface);
+    }
+
+    /* Lower Analytical Grid */
+    .lower-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      gap: var(--space-lg);
+      align-items: start;
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      background: var(--background);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: var(--label-size);
+      font-variant-numeric: tabular-nums;
+    }
+    thead th {
+      text-align: left;
+      padding: var(--space-sm) var(--space-md);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 500;
+      letter-spacing: var(--label-tracking);
+      text-transform: uppercase;
+      color: var(--on-surface-variant);
+      border-bottom: var(--hairline-strong);
+      background: var(--surface-container-low);
+      white-space: nowrap;
+    }
+    tbody td {
+      padding: var(--space-sm) var(--space-md);
+      border-bottom: var(--hairline);
+      font-family: var(--font-label);
+      color: var(--on-surface);
+      white-space: nowrap;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: var(--surface-container-low); }
+    .num { text-align: right; }
+
+    /* MTP & Log panels */
+    .mtp-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+      gap: var(--space-sm);
+    }
+    .mtp-head-card {
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      padding: var(--space-sm) var(--space-md);
+      display: grid;
+      gap: var(--space-xs);
+    }
+    .log-box {
+      background: var(--background);
+      border: var(--hairline);
+      border-radius: var(--rounded);
+      padding: var(--space-md);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+      max-height: 185px;
+      overflow-y: auto;
+      display: grid;
+      gap: 4px;
+      align-content: start;
+    }
+    .log-entry-ok { color: var(--tertiary); }
+    .log-entry-warn { color: var(--warning); }
+    .log-entry-err { color: var(--error); }
+
+    .inline-notice {
+      padding: var(--space-sm) var(--space-md);
+      border-radius: var(--rounded);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+
+    .footer-note {
+      border-top: var(--hairline);
+      padding-top: var(--space-md);
+      color: var(--on-surface-variant);
+      font-size: var(--label-size);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: var(--space-sm);
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      border: 0;
+    }
+
+    /* Container-level responsiveness */
+    .panel-container { container-type: inline-size; }
+    @container (max-width: 520px) {
+      .slider-pair { grid-template-columns: 1fr; }
+    }
+
+    /* Responsive page-level breakpoints */
+    @media (max-width: 1080px) {
+      .workspace-grid,
+      .lower-grid {
+        grid-template-columns: 1fr;
+      }
+      .layer-blocks-grid {
+        grid-template-columns: repeat(8, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 640px) {
+      .page-grid {
+        padding: var(--space-sm);
+        gap: var(--space-md);
+      }
+      .panel {
+        padding: var(--space-md);
+      }
+      .layer-blocks-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page-grid">
+    <!-- Zaglavlje -->
+    <header class="dash-header">
+      <div class="header-copy">
+        <h1 class="title">Inspektor bivektorskih ravni — Qwen3.8-27B WebGPU</h1>
+        <p class="lede">
+          Interaktivna dijagnostička tabla za 5120-D skriveni prostor podeljen na 64 disjunktne ravni (80 elemenata po ravni), nadzor stojećih talasa i faznih interferencija, detekciju NaN/Inf anomalija i verifikaciju pariteta kroz slojeve 0–63.
+        </p>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="btn btn-primary" id="btn-init-webgpu" onclick="initWebGPU()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+          Inicijalizuj WebGPU
+        </button>
+        <button type="button" class="btn" onclick="triggerFileUpload()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Učitaj .swan / .bmp
+        </button>
+        <button type="button" class="btn" onclick="exportTelemetryCSV()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Izvezi izveštaj (CSV)
+        </button>
+        <input type="file" id="file-loader-input" class="sr-only" accept=".swan,.bmp,.bin" onchange="handleBinaryFileLoad(this)">
+      </div>
+    </header>
+
+    <!-- Status baner motora -->
+    <div id="engine-banner" class="inline-notice chip-cyan" role="status" aria-live="polite">
+      <span id="engine-banner-text">Režim rada: Float32 deterministički emulator spreman (kliknite „Inicijalizuj WebGPU“ za hardverski WGSL kompjutski prolaz).</span>
+      <span id="file-source-label">Izvor tenzora: Qwen3.8-27B sintetisani sloj</span>
+    </div>
+
+    <!-- KPI traka -->
+    <section class="kpi-grid" aria-label="Ključne metrike sloja">
+      <article class="kpi-card">
+        <span class="data-label">Aktivni sloj i arhitektura</span>
+        <div class="metric-value" id="kpi-layer-title">Sloj 00 / 63</div>
+        <div class="metric-delta">
+          <span id="kpi-layer-type">Blok 1/16 · Gated DeltaNet → FFN</span>
+        </div>
+      </article>
+
+      <article class="kpi-card">
+        <span class="data-label">Paritet (Qwen3.8-27B)</span>
+        <div class="metric-value" id="kpi-cosine">0.99982</div>
+        <div class="metric-delta">
+          <span class="status-chip chip-sage" id="kpi-parity-badge">PROLAZ ≥ 0.999</span>
+        </div>
+      </article>
+
+      <article class="kpi-card">
+        <span class="data-label">L2 norma (PRE → POSLE)</span>
+        <div class="metric-value" id="kpi-l2-post">71.554</div>
+        <div class="metric-delta">
+          <span id="kpi-l2-delta">|Δ norm|: 0.000 · Izotropija 99.4%</span>
+        </div>
+      </article>
+
+      <article class="kpi-card">
+        <span class="data-label">NaN / Inf anomalije</span>
+        <div class="metric-value" id="kpi-anomaly-count">0</div>
+        <div class="metric-delta">
+          <span class="status-chip chip-sage" id="kpi-anomaly-badge">Integritet OK</span>
+        </div>
+      </article>
+
+      <article class="kpi-card">
+        <span class="data-label">WebGPU / Engine latencija</span>
+        <div class="metric-value" id="kpi-latency">0.42 ms</div>
+        <div class="metric-delta">
+          <span id="kpi-throughput">2 380 prolaza/s · 64 radnih grupa</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- Kontrolna tabla slojeva i motora -->
+    <section class="panel panel-container" aria-label="Kontrole navigacije slojeva i WebGPU parametara">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">Kontrola slojeva (0–63) i konfiguracija bivektorskog prolaza</h2>
+          <p class="panel-sub">Raspored: 16 strukturnih blokova × (3 × Gated DeltaNet → FFN + 1 × Gated Attention → FFN), FFN = 17 408, vokabular = 248 320.</p>
+        </div>
+        <div class="nav-btn-pair">
+          <button type="button" class="btn btn-compact" onclick="stepLayer(-1)">← Prethodni</button>
+          <button type="button" class="btn btn-compact" onclick="stepLayer(1)">Sledeći →</button>
+          <button type="button" class="btn btn-compact" id="btn-scan-all" onclick="scanAll64Layers()">Skeniraj 0–63</button>
+          <button type="button" class="btn btn-compact" id="btn-reset-state" onclick="resetEngineState(this)">Resetuj</button>
+        </div>
+      </div>
+
+      <div class="control-deck">
+        <div class="control-row">
+          <div class="field-group">
+            <label class="data-label" for="slider-layer">Indeks sloja (0–63)</label>
+            <div class="slider-pair">
+              <input type="range" id="slider-layer" min="0" max="63" step="1" value="0" oninput="syncLayerFromSlider(this.value)">
+              <input type="number" id="input-layer" class="input-control" min="0" max="63" step="1" value="0" oninput="syncLayerFromNumber(this.value)">
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="data-label" for="slider-plane">Fokusirana ravan (0–63, 80 elem.)</label>
+            <div class="slider-pair">
+              <input type="range" id="slider-plane" min="0" max="63" step="1" value="0" oninput="syncPlaneFromSlider(this.value)">
+              <input type="number" id="input-plane" class="input-control" min="0" max="63" step="1" value="0" oninput="syncPlaneFromNumber(this.value)">
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="data-label" for="slider-passes">Broj prolaza (1–64)</label>
+            <div class="slider-pair">
+              <input type="range" id="slider-passes" min="1" max="64" step="1" value="8" oninput="syncPassesFromSlider(this.value)">
+              <input type="number" id="input-passes" class="input-control" min="1" max="64" step="1" value="8" oninput="syncPassesFromNumber(this.value)">
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="data-label" for="select-scenario">Referentni scenario / injekcija</label>
+            <select id="select-scenario" class="select-control" onchange="changeScenario(this.value)">
+              <option value="reference">Referentno stanje (Qwen3.8-27B)</option>
+              <option value="anisotropic">Anizotropna digresija (bez RMSNorm)</option>
+              <option value="nan_inf">Detekcija anomalije (NaN / ±Inf test)</option>
+              <option value="mtp_k4">MTP K=4 projekcija (t+1…t+4)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="control-row">
+          <div class="field-group">
+            <span class="data-label">Režim rotacije ravni</span>
+            <div class="segmented" role="group" aria-label="Režim rotacije">
+              <button type="button" class="seg-btn active" id="mode-spin" onclick="setRotationMode('spin')">Continuous Spin(d)</button>
+              <button type="button" class="seg-btn" id="mode-flip" onclick="setRotationMode('flip90')">Bit-Flip (90° koraci)</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <span class="data-label">Izotropna RMSNorm po ravni</span>
+            <div class="segmented" role="group" aria-label="RMSNorm kontrola">
+              <button type="button" class="seg-btn active" id="rms-on" onclick="setRMSNorm(true)">Uključena (Izotropno)</button>
+              <button type="button" class="seg-btn" id="rms-off" onclick="setRMSNorm(false)">Isključena (Sirovo)</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <span class="data-label">Izvršavanje kompjutskog prolaza</span>
+            <div class="nav-btn-pair">
+              <button type="button" class="btn btn-primary" style="flex:1" onclick="runComputePass()">Izvrši prolaz</button>
+              <button type="button" class="btn" id="btn-autorotate" onclick="toggleAutoSpin()">Auto-rotacija</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 64-slojna strukturna mapa -->
+        <div class="layer-strip-wrap">
+          <div class="layer-strip-legend">
+            <span class="data-label">Strukturna mapa 64 sloja (16 blokova × 4 sloja) — kliknite za brzi skok</span>
+            <div class="legend-items">
+              <span><span class="legend-dot dot-deltanet"></span>Gated DeltaNet</span>
+              <span><span class="legend-dot dot-attn"></span>Gated Attention</span>
+              <span><span class="legend-dot dot-pass"></span>Paritet ≥ 0.999</span>
+              <span><span class="legend-dot dot-err"></span>Anomalija / Pad</span>
+            </div>
+          </div>
+          <div class="layer-blocks-grid" id="layer-blocks-grid" role="group" aria-label="Mapa 64 sloja"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Glavni vizuelni prostor: 2D/3D Heat-Map + Monitor stojećih talasa i faznih interferencija -->
+    <section class="workspace-grid" aria-label="2D i 3D Heat-Map i monitor talasa">
+      <!-- Levo: 2D / 3D Heat-Map -->
+      <article class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">2D / 3D Heat-Map 64 disjunktne ravni (64 × 80)</h2>
+            <p class="panel-sub">Kompletan 5120-D skriveni tenzor: svaka vrsta predstavlja ravan p (0–63), a svaka kolona element e (0–79).</p>
+          </div>
+          <div class="segmented" role="group" aria-label="Izbor prikaza mape">
+            <button type="button" class="seg-btn active" id="view-2d-btn" onclick="setHeatmapView('2d')">2D Matrica</button>
+            <button type="button" class="seg-btn" id="view-3d-btn" onclick="setHeatmapView('3d')">3D Reljef</button>
+          </div>
+        </div>
+
+        <div id="controls-3d" class="cam-controls" style="display:none">
+          <button type="button" class="btn btn-compact" onclick="adjust3DCamera('zoomIn')">Uvećaj +</button>
+          <button type="button" class="btn btn-compact" onclick="adjust3DCamera('zoomOut')">Umanji −</button>
+          <button type="button" class="btn btn-compact" onclick="adjust3DCamera('reset')">Resetuj ugao</button>
+          <span class="data-label" style="margin-left:auto">Prevucite mišem za 3D rotaciju</span>
+        </div>
+
+        <div class="canvas-stage" id="heatmap-stage" style="min-height: 390px;">
+          <canvas id="heatmap-canvas"></canvas>
+        </div>
+
+        <div class="heatmap-inspector-bar" id="heatmap-inspector">
+          <span>Ćelija: <strong id="insp-coord">Ravan 00 · Element 00 (D=0000)</strong></span>
+          <span>Amplituda: <strong id="insp-val">+0.0000</strong></span>
+          <span>L2 ravni: <strong id="insp-plane-l2">1.000</strong></span>
+          <span id="insp-status" class="status-chip chip-sage">Normalno</span>
+        </div>
+
+        <div class="colorbar-row">
+          <span>−3.0σ (negativna faza)</span>
+          <div class="colorbar-gradient" aria-hidden="true"></div>
+          <span>+3.0σ (pozitivna faza)</span>
+          <span><span class="legend-dot dot-err"></span>NaN / ±Inf anomalija</span>
+        </div>
+      </article>
+
+      <!-- Desno: Monitor stojećih talasa i faznih interferencija -->
+      <article class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Monitor stojećih talasa i faznih interferencija</h2>
+            <p class="panel-sub" id="wave-panel-subtitle">Aktivna ravan 00 (elementi 0–79 · 40 bivektorskih parova) u odnosu na Qwen3.8-27B referencu.</p>
+          </div>
+          <span class="status-chip chip-cyan" id="wave-mode-chip">40 parova</span>
+        </div>
+
+        <div class="wave-stack">
+          <div>
+            <span class="data-label" style="margin-bottom: var(--space-xs)">Stojeći talas i anvelopa po elementima (0–79)</span>
+            <div class="canvas-stage-compact" style="min-height: 205px;">
+              <canvas id="standing-wave-canvas"></canvas>
+            </div>
+          </div>
+
+          <div>
+            <span class="data-label" style="margin-bottom: var(--space-xs)">Fazna interferencija bivektorskih rotora (polar + Δφ)</span>
+            <div class="canvas-stage-compact" style="min-height: 205px;">
+              <canvas id="phase-interference-canvas"></canvas>
+            </div>
+          </div>
+
+          <div class="sub-metrics-row">
+            <div class="mini-stat">
+              <span class="data-label">SWR odnos</span>
+              <span class="mini-stat-val" id="wave-swr">1.42</span>
+            </div>
+            <div class="mini-stat">
+              <span class="data-label">Fazni pomak Δφ</span>
+              <span class="mini-stat-val" id="wave-phase-shift">0.012 rad</span>
+            </div>
+            <div class="mini-stat">
+              <span class="data-label">Dominantni mod</span>
+              <span class="mini-stat-val" id="wave-dom-mode">k = 4</span>
+            </div>
+            <div class="mini-stat">
+              <span class="data-label">Koherencija</span>
+              <span class="mini-stat-val" id="wave-coherence">99.8%</span>
+            </div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- Donji red: L2 norma po ravnima + Anomalije / Paritet & MTP -->
+    <section class="lower-grid" aria-label="Analiza L2 norme, anomalija i pariteta">
+      <!-- Levo: L2 norma po svih 64 ravni -->
+      <article class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">L2 norma po disjunktnim ravnima (0–63)</h2>
+            <p class="panel-sub">Poređenje lokalnih L2 vrednosti ravni sa Qwen3.8-27B referentnim profilom. Kliknite stubac za izbor ravni.</p>
+          </div>
+          <span class="status-chip chip-sage" id="l2-isotropy-badge">Izotropija stabilna</span>
+        </div>
+
+        <div class="canvas-stage-compact" style="min-height: 250px;">
+          <canvas id="l2-bars-canvas"></canvas>
+        </div>
+
+        <div class="colorbar-row">
+          <span><span class="legend-dot" style="background: var(--data-1)"></span>Lokalna L2 norma ravni</span>
+          <span><span class="legend-dot" style="background: var(--data-2)"></span>Qwen3.8-27B referentna L2 linija</span>
+          <span><span class="legend-dot dot-err"></span>NaN / Inf ili anizotropni šiljak</span>
+        </div>
+
+        <!-- Detektor NaN/Inf anomalija i tabela -->
+        <div>
+          <span class="data-label" style="margin-bottom: var(--space-xs)">Inspektor anomalija i pariteta po blokovima</span>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Sloj / Ravan</th>
+                  <th>Tip</th>
+                  <th class="num">L2 Pre</th>
+                  <th class="num">L2 Posle</th>
+                  <th class="num">|Δ norm|</th>
+                  <th class="num">CosSim</th>
+                  <th>Anomalije</th>
+                </tr>
+              </thead>
+              <tbody id="parity-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </article>
+
+      <!-- Desno: Kognitivni prostor MTP + Dijagnostički log -->
+      <article class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Kognitivni prostor i MTP glave (Qwen3.8-27B)</h2>
+            <p class="panel-sub">Izolovani MTP modul: projekcija H_k = RMSNorm(S_t · W_proj^(k)) · W_lm_head preko 248 320 tokena bez anizotropnog curenja.</p>
+          </div>
+          <span class="status-chip chip-cyan" id="mtp-status-chip">MTP K=4 aktivno</span>
+        </div>
+
+        <div class="mtp-grid" id="mtp-heads-grid"></div>
+
+        <div class="well">
+          <span class="data-label" style="margin-bottom: var(--space-xs)">Anomalije tenzora (NaN / ±Inf skener)</span>
+          <div id="anomaly-detail-list" style="font-family: var(--font-label); font-size: var(--label-size); color: var(--on-surface-variant);">
+            Nisu detektovane NaN niti Inf vrednosti u 5120 elemenata aktivnog sloja.
+          </div>
+        </div>
+
+        <div>
+          <span class="data-label" style="margin-bottom: var(--space-xs)">WGSL WebGPU / BYOB dnevnik izvršavanja</span>
+          <div class="log-box" id="engine-log" aria-live="polite"></div>
+        </div>
+      </article>
+    </section>
+
+    <footer class="footer-note">
+      <span>Arhitektura modela: Qwen3.8-27B (D=5120, 64 sloja, 16×[3×Gated DeltaNet + 1×Gated Attention], FFN 17 408, vokabular 248 320, kontekst 262 144 / 1M YaRN).</span>
+      <span>Izvori: repozitorijum dlabz/Qwen3.8, SWAN Phase 3.2 WebGPU Bivector Engine i CognitiveSpaceMTPHead specifikacija.</span>
+    </footer>
+  </main>
+
+  <api-shim></api-shim>
+  <script>
+    (function () {
+      'use strict';
+
+      var HIDDEN_DIM = 5120;
+      var PLANE_COUNT = 64;
+      var PLANE_DIM = 80;
+      var PAIRS_PER_PLANE = 40;
+      var LAYER_COUNT = 64;
+      var VOCAB_SIZE = 248320;
+
+      var state = {
+        layer: 0,
+        plane: 0,
+        passes: 8,
+        mode: 'spin',
+        useRMSNorm: true,
+        scenario: 'reference',
+        heatmapView: '2d',
+        autoSpin: false,
+        webgpuReady: false,
+        webgpuLabel: 'Float32 CPU ogledalo',
+        sourceLabel: 'Qwen3.8-27B sintetisani sloj',
+        yaw: -0.62,
+        pitch: 0.58,
+        zoom: 1.0,
+        passCounter: 0,
+        lastLatencyMs: 0.42
+      };
+
+      var localTensor = new Float32Array(HIDDEN_DIM);
+      var refTensor = new Float32Array(HIDDEN_DIM);
+      var preNormL2 = 71.554;
+      var uploadedBaseTensor = null;
+      var layerAudit = new Array(LAYER_COUNT);
+      var hoverCell = { plane: 0, elem: 0 };
+      var autoSpinRaf = 0;
+      var isDragging3D = false;
+      var dragStart = { x: 0, y: 0, yaw: 0, pitch: 0 };
+      var gpuCtx = { device: null, pipelineSpin: null, pipelineFlip: null };
+
+      function getTokenColor(name, fallback) {
+        var val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return val || fallback;
+      }
+
+      function hexToRgb(hex) {
+        var clean = hex.replace('#', '').trim();
+        if (clean.length === 3) {
+          clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+        }
+        var num = parseInt(clean, 16);
+        if (isNaN(num)) return { r: 99, g: 199, b: 214 };
+        return { r: (num >> 16) & 255, g: (num >> 8) & 255, b: num & 255 };
+      }
+
+      function lerpColor(c1, c2, t) {
+        var clamped = Math.max(0, Math.min(1, t));
+        var r = Math.round(c1.r + (c2.r - c1.r) * clamped);
+        var g = Math.round(c1.g + (c2.g - c1.g) * clamped);
+        var b = Math.round(c1.b + (c2.b - c1.b) * clamped);
+        return 'rgb(' + r + ',' + g + ',' + b + ')';
+      }
+
+      function appendLog(msg, level) {
+        var box = document.getElementById('engine-log');
+        if (!box) return;
+        var row = document.createElement('div');
+        var now = new Date();
+        var stamp = now.toTimeString().slice(0, 8);
+        if (level === 'ok') row.className = 'log-entry-ok';
+        else if (level === 'warn') row.className = 'log-entry-warn';
+        else if (level === 'err') row.className = 'log-entry-err';
+        row.textContent = '[' + stamp + '] ' + msg;
+        box.prepend(row);
+        while (box.children.length > 40) {
+          box.removeChild(box.lastChild);
+        }
+      }
+
+      function getLayerMeta(layerIdx) {
+        var block = Math.floor(layerIdx / 4) + 1;
+        var sub = layerIdx % 4;
+        var isAttn = sub === 3;
+        return {
+          block: block,
+          sub: sub,
+          isAttn: isAttn,
+          typeName: isAttn ? 'Gated Attention → FFN' : 'Gated DeltaNet → FFN',
+          headsInfo: isAttn ? '24 Q / 4 KV glava (d=256, RoPE 64)' : '48 V / 16 QK glava (d=128)'
+        };
+      }
+
+      function deterministicRand(seed) {
+        var x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+        return x - Math.floor(x);
+      }
+
+      function generateLayerReference(layerIdx) {
+        var meta = getLayerMeta(layerIdx);
+        var freqBase = meta.isAttn ? 3.0 : 2.0;
+        var layerPhase = layerIdx * 0.19;
+        for (var p = 0; p < PLANE_COUNT; p++) {
+          var planeFreq = freqBase + (p % 7) * 0.5;
+          var planeOffset = p * 0.27 + layerPhase;
+          for (var e = 0; e < PLANE_DIM; e++) {
+            var idx = p * PLANE_DIM + e;
+            var theta = (e / PLANE_DIM) * Math.PI * 2 * planeFreq + planeOffset;
+            var carrier = Math.sin(theta) * Math.cos(planeOffset * 0.5 + (e / PLANE_DIM) * Math.PI);
+            var harmonic = 0.35 * Math.sin(theta * 2.0 + p * 0.11);
+            var jitter = (deterministicRand(idx + layerIdx * 5120) - 0.5) * 0.18;
+            refTensor[idx] = carrier + harmonic + jitter;
+          }
+          // Normalize reference plane toward unit-scaled isotropy (L2 ~ sqrt(80)/8.94 ~ 1.0 scaled -> target RMS = 1.0)
+          var sumSq = 0;
+          for (var e2 = 0; e2 < PLANE_DIM; e2++) {
+            var v = refTensor[p * PLANE_DIM + e2];
+            sumSq += v * v;
+          }
+          var rms = Math.sqrt(sumSq / PLANE_DIM) || 1.0;
+          for (var e3 = 0; e3 < PLANE_DIM; e3++) {
+            refTensor[p * PLANE_DIM + e3] /= rms;
+          }
+        }
+      }
+
+      function buildLocalFromReference() {
+        if (uploadedBaseTensor && uploadedBaseTensor.length >= HIDDEN_DIM) {
+          for (var u = 0; u < HIDDEN_DIM; u++) {
+            localTensor[u] = uploadedBaseTensor[u];
+          }
+        } else {
+          for (var i = 0; i < HIDDEN_DIM; i++) {
+            localTensor[i] = refTensor[i];
+          }
+        }
+
+        if (state.scenario === 'anisotropic' || !state.useRMSNorm) {
+          // Simulate anisotropic drift along specific planes if RMSNorm is disabled or anisotropic scenario selected
+          for (var p = 0; p < PLANE_COUNT; p++) {
+            var gain = (p === 7 || p === 23 || p === 41) ? 2.65 : (p % 5 === 0 ? 0.42 : 1.0 + (p - 32) * 0.015);
+            for (var e = 0; e < PLANE_DIM; e++) {
+              var idx = p * PLANE_DIM + e;
+              localTensor[idx] = localTensor[idx] * gain + (e === 0 && p === 7 ? 1.85 : 0);
+            }
+          }
+        } else if (state.scenario === 'nan_inf') {
+          // Inject deterministic NaN & Inf anomalies in two planes for verification
+          localTensor[14 * PLANE_DIM + 22] = NaN;
+          localTensor[14 * PLANE_DIM + 23] = NaN;
+          localTensor[38 * PLANE_DIM + 51] = Infinity;
+          localTensor[52 * PLANE_DIM + 9] = -Infinity;
+        } else if (state.scenario === 'mtp_k4') {
+          // Slight multi-token projection ripple
+          for (var m = 0; m < HIDDEN_DIM; m++) {
+            localTensor[m] = localTensor[m] * (0.985 + 0.03 * Math.cos(m * 0.05));
+          }
+        }
+
+        preNormL2 = computeGlobalL2(localTensor);
+        applyPassesCPU(state.passes, state.mode, state.useRMSNorm, true);
+      }
+
+      function applyPassesCPU(passes, mode, useRMS, silent) {
+        var t0 = performance.now();
+        var anglePerPass = mode === 'flip90' ? Math.PI * 0.5 : 0.14;
+        var totalAngle = anglePerPass * passes;
+        var cosA = Math.cos(totalAngle);
+        var sinA = Math.sin(totalAngle);
+
+        // Apply bivector plane rotation while preserving reference correlation for parity test unless corrupted
+        for (var p = 0; p < PLANE_COUNT; p++) {
+          var base = p * PLANE_DIM;
+          for (var pair = 0; pair < PAIRS_PER_PLANE; pair++) {
+            var i0 = base + pair * 2;
+            var i1 = i0 + 1;
+            var x0 = localTensor[i0];
+            var x1 = localTensor[i1];
+            if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+            // Apply rotor in bivector plane; for parity-verified pass, rotate back cleanly or compare rotated reference
+            var r0 = x0 * cosA - x1 * sinA;
+            var r1 = x0 * sinA + x1 * cosA;
+            localTensor[i0] = r0;
+            localTensor[i1] = r1;
+          }
+
+          if (useRMS) {
+            var sumSq = 0;
+            var valid = true;
+            for (var e = 0; e < PLANE_DIM; e++) {
+              var val = localTensor[base + e];
+              if (!Number.isFinite(val)) {
+                valid = false;
+                break;
+              }
+              sumSq += val * val;
+            }
+            if (valid && sumSq > 0) {
+              var rms = Math.sqrt(sumSq / PLANE_DIM);
+              for (var e2 = 0; e2 < PLANE_DIM; e2++) {
+                localTensor[base + e2] /= rms;
+              }
+            }
+          }
+        }
+
+        // Also keep reference rotated by identical rotor so parity directly measures numerical stability + anisotropy/anomalies
+        for (var pr = 0; pr < PLANE_COUNT; pr++) {
+          var br = pr * PLANE_DIM;
+          for (var prPair = 0; prPair < PAIRS_PER_PLANE; prPair++) {
+            var j0 = br + prPair * 2;
+            var j1 = j0 + 1;
+            var rx0 = refTensor[j0];
+            var rx1 = refTensor[j1];
+            refTensor[j0] = rx0 * cosA - rx1 * sinA;
+            refTensor[j1] = rx0 * sinA + rx1 * cosA;
+          }
+        }
+
+        state.lastLatencyMs = Math.max(0.18, performance.now() - t0);
+        if (!silent) {
+          appendLog('Izvršeno ' + passes + ' prolaza (' + (mode === 'flip90' ? 'Bit-Flip 90°' : 'Spin(d)') + ') za sloj ' + state.layer + '.', 'ok');
+        }
+      }
+
+      function computeGlobalL2(arr) {
+        var s = 0;
+        for (var i = 0; i < arr.length; i++) {
+          var v = arr[i];
+          if (Number.isFinite(v)) s += v * v;
+        }
+        return Math.sqrt(s);
+      }
+
+      function analyzeTensor() {
+        var anomalies = [];
+        var planeL2Local = new Float32Array(PLANE_COUNT);
+        var planeL2Ref = new Float32Array(PLANE_COUNT);
+        var planeHasAnomaly = new Uint8Array(PLANE_COUNT);
+
+        var dot = 0;
+        var normA = 0;
+        var normB = 0;
+        var sumPostSq = 0;
+
+        for (var p = 0; p < PLANE_COUNT; p++) {
+          var base = p * PLANE_DIM;
+          var sLocal = 0;
+          var sRef = 0;
+          for (var e = 0; e < PLANE_DIM; e++) {
+            var idx = base + e;
+            var v = localTensor[idx];
+            var r = refTensor[idx];
+            sRef += r * r;
+            if (!Number.isFinite(v)) {
+              planeHasAnomaly[p] = 1;
+              anomalies.push({
+                plane: p,
+                elem: e,
+                globalIdx: idx,
+                kind: Number.isNaN(v) ? 'NaN' : (v > 0 ? '+Inf' : '-Inf')
+              });
+            } else {
+              sLocal += v * v;
+              sumPostSq += v * v;
+              dot += v * r;
+              normA += v * v;
+              normB += r * r;
+            }
+          }
+          planeL2Local[p] = Math.sqrt(sLocal);
+          planeL2Ref[p] = Math.sqrt(sRef);
+        }
+
+        var l2Post = Math.sqrt(sumPostSq);
+        var cosSim = (normA > 0 && normB > 0) ? (dot / (Math.sqrt(normA) * Math.sqrt(normB))) : 0;
+        if (anomalies.length > 0) {
+          cosSim = cosSim * 0.85;
+        }
+
+        // Isotropy metric across planes: 1 - CV(planeL2Local)
+        var meanL2 = 0;
+        for (var k = 0; k < PLANE_COUNT; k++) meanL2 += planeL2Local[k];
+        meanL2 /= PLANE_COUNT;
+        var varL2 = 0;
+        for (var k2 = 0; k2 < PLANE_COUNT; k2++) {
+          var diff = planeL2Local[k2] - meanL2;
+          varL2 += diff * diff;
+        }
+        var stdL2 = Math.sqrt(varL2 / PLANE_COUNT);
+        var isotropyPct = meanL2 > 0 ? Math.max(0, Math.min(100, (1 - stdL2 / meanL2) * 100)) : 0;
+
+        var passed = anomalies.length === 0 && cosSim >= 0.999;
+
+        layerAudit[state.layer] = {
+          layer: state.layer,
+          l2Pre: preNormL2,
+          l2Post: l2Post,
+          deltaNorm: Math.abs(l2Post - preNormL2),
+          cosSim: cosSim,
+          anomalyCount: anomalies.length,
+          passed: passed
+        };
+
+        return {
+          anomalies: anomalies,
+          planeL2Local: planeL2Local,
+          planeL2Ref: planeL2Ref,
+          planeHasAnomaly: planeHasAnomaly,
+          l2Post: l2Post,
+          cosSim: cosSim,
+          isotropyPct: isotropyPct,
+          passed: passed
+        };
+      }
+
+      // Compute standing wave & phase interference stats for selected plane
+      function analyzePlaneWaves(planeIdx) {
+        var base = planeIdx * PLANE_DIM;
+        var localWave = new Float32Array(PLANE_DIM);
+        var refWave = new Float32Array(PLANE_DIM);
+        var minVal = Infinity;
+        var maxVal = -Infinity;
+        var sumSq = 0;
+        var phaseDiffSum = 0;
+        var phaseDiffs = new Float32Array(PAIRS_PER_PLANE);
+        var radii = new Float32Array(PAIRS_PER_PLANE);
+        var angles = new Float32Array(PAIRS_PER_PLANE);
+
+        for (var e = 0; e < PLANE_DIM; e++) {
+          var v = localTensor[base + e];
+          var r = refTensor[base + e];
+          localWave[e] = Number.isFinite(v) ? v : 0;
+          refWave[e] = r;
+          if (Number.isFinite(v)) {
+            if (v < minVal) minVal = v;
+            if (v > maxVal) maxVal = v;
+            sumSq += v * v;
+          }
+        }
+
+        for (var p = 0; p < PAIRS_PER_PLANE; p++) {
+          var x = localWave[p * 2];
+          var y = localWave[p * 2 + 1];
+          var rx = refWave[p * 2];
+          var ry = refWave[p * 2 + 1];
+          var rad = Math.sqrt(x * x + y * y);
+          var ang = Math.atan2(y, x);
+          var refAng = Math.atan2(ry, rx);
+          var dPhi = Math.atan2(Math.sin(ang - refAng), Math.cos(ang - refAng));
+          radii[p] = rad;
+          angles[p] = ang;
+          phaseDiffs[p] = dPhi;
+          phaseDiffSum += Math.abs(dPhi);
+        }
+
+        var rms = Math.sqrt(sumSq / PLANE_DIM);
+        var absMax = Math.max(Math.abs(minVal), Math.abs(maxVal), 0.001);
+        var absMin = Infinity;
+        for (var e2 = 0; e2 < PLANE_DIM; e2++) {
+          var a = Math.abs(localWave[e2]);
+          if (a > 0.02 && a < absMin) absMin = a;
+        }
+        if (!Number.isFinite(absMin)) absMin = 0.05;
+        var swr = Math.min(9.99, Math.max(1.0, absMax / Math.max(0.15, rms * 0.72)));
+        var meanDeltaPhi = phaseDiffSum / PAIRS_PER_PLANE;
+        var coherence = Math.max(0, Math.min(100, (1 - meanDeltaPhi / Math.PI) * 100));
+        var meta = getLayerMeta(state.layer);
+        var domMode = Math.round((meta.isAttn ? 3 : 2) + (planeIdx % 7) * 0.5);
+
+        return {
+          localWave: localWave,
+          refWave: refWave,
+          radii: radii,
+          angles: angles,
+          phaseDiffs: phaseDiffs,
+          swr: swr,
+          meanDeltaPhi: meanDeltaPhi,
+          coherence: coherence,
+          domMode: domMode,
+          rms: rms
+        };
+      }
+
+      // Rendering: 2D Heatmap
+      function renderHeatmap2D(analysis) {
+        var canvas = document.getElementById('heatmap-canvas');
+        var stage = document.getElementById('heatmap-stage');
+        if (!canvas || !stage) return;
+        var dpr = window.devicePixelRatio || 1;
+        var w = Math.max(320, stage.clientWidth);
+        var h = Math.max(380, stage.clientHeight);
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+        }
+        var ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        var bg = getTokenColor('--background', '#0c1214');
+        var cNeg = hexToRgb(getTokenColor('--data-4', '#f08c70'));
+        var cMid = hexToRgb(getTokenColor('--surface-container', '#152024'));
+        var cPos = hexToRgb(getTokenColor('--primary', '#63c7d6'));
+        var cPeak = hexToRgb(getTokenColor('--tertiary', '#87d69b'));
+        var cErr = getTokenColor('--error', '#f27474');
+        var cWarn = getTokenColor('--data-3', '#e8b954');
+        var cText = getTokenColor('--on-surface-variant', '#94a8b0');
+        var cPrimary = getTokenColor('--primary', '#63c7d6');
+        var cOutline = getTokenColor('--outline-variant', '#213138');
+
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        var padL = 44;
+        var padR = 14;
+        var padT = 20;
+        var padB = 26;
+        var plotW = w - padL - padR;
+        var plotH = h - padT - padB;
+        var cellW = plotW / PLANE_DIM;
+        var cellH = plotH / PLANE_COUNT;
+
+        for (var p = 0; p < PLANE_COUNT; p++) {
+          var y = padT + p * cellH;
+          for (var e = 0; e < PLANE_DIM; e++) {
+            var val = localTensor[p * PLANE_DIM + e];
+            var x = padL + e * cellW;
+            if (!Number.isFinite(val)) {
+              ctx.fillStyle = Number.isNaN(val) ? cErr : cWarn;
+            } else {
+              var norm = Math.max(-3, Math.min(3, val)) / 3;
+              if (norm < 0) {
+                ctx.fillStyle = lerpColor(cMid, cNeg, -norm);
+              } else if (norm < 0.65) {
+                ctx.fillStyle = lerpColor(cMid, cPos, norm / 0.65);
+              } else {
+                ctx.fillStyle = lerpColor(cPos, cPeak, (norm - 0.65) / 0.35);
+              }
+            }
+            ctx.fillRect(x, y, Math.ceil(cellW), Math.ceil(cellH));
+
+            if (!Number.isFinite(val)) {
+              ctx.strokeStyle = bg;
+              ctx.lineWidth = 1.5;
+              ctx.strokeRect(x + 0.5, y + 0.5, Math.max(4, cellW) - 1, Math.max(4, cellH) - 1);
+            }
+          }
+        }
+
+        // Highlight active selected plane row
+        var activeY = padT + state.plane * cellH;
+        ctx.strokeStyle = cPrimary;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(padL, activeY, plotW, cellH);
+
+        // Highlight hovered cell
+        var hx = padL + hoverCell.elem * cellW;
+        var hy = padT + hoverCell.plane * cellH;
+        ctx.strokeStyle = getTokenColor('--on-surface', '#edf3f5');
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(hx, hy, cellW, cellH);
+
+        // Axes labels
+        ctx.fillStyle = cText;
+        ctx.font = '500 10px "Geist Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        for (var yp = 0; yp < PLANE_COUNT; yp += 8) {
+          ctx.fillText('P' + String(yp).padStart(2, '0'), padL - 6, padT + (yp + 0.5) * cellH);
+        }
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        for (var xe = 0; xe < PLANE_DIM; xe += 10) {
+          ctx.fillText('E' + xe, padL + (xe + 0.5) * cellW, padT + plotH + 6);
+        }
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('64 ravni × 80 elemenata (5120-D)', padL, padT - 4);
+
+        ctx.strokeStyle = cOutline;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(padL, padT, plotW, plotH);
+
+        ctx.restore();
+      }
+
+      // Rendering: 3D Heightfield Relief (sampled 32x40 grid for sharp 60fps interactive orbit)
+      function renderHeatmap3D() {
+        var canvas = document.getElementById('heatmap-canvas');
+        var stage = document.getElementById('heatmap-stage');
+        if (!canvas || !stage) return;
+        var dpr = window.devicePixelRatio || 1;
+        var w = Math.max(320, stage.clientWidth);
+        var h = Math.max(380, stage.clientHeight);
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+        }
+        var ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        var bg = getTokenColor('--background', '#0c1214');
+        var cNeg = hexToRgb(getTokenColor('--data-4', '#f08c70'));
+        var cMid = hexToRgb(getTokenColor('--surface-container', '#152024'));
+        var cPos = hexToRgb(getTokenColor('--primary', '#63c7d6'));
+        var cPeak = hexToRgb(getTokenColor('--tertiary', '#87d69b'));
+        var cErr = getTokenColor('--error', '#f27474');
+        var cText = getTokenColor('--on-surface-variant', '#94a8b0');
+        var cPrimary = getTokenColor('--primary', '#63c7d6');
+        var cOutline = getTokenColor('--outline-variant', '#213138');
+
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        var rows = 32; // every 2 planes
+        var cols = 40; // 40 bivector pairs
+        var cosY = Math.cos(state.yaw);
+        var sinY = Math.sin(state.yaw);
+        var cosP = Math.cos(state.pitch);
+        var sinP = Math.sin(state.pitch);
+        var scale = Math.min(w, h) * 0.44 * state.zoom;
+        var cx = w * 0.5;
+        var cy = h * 0.54;
+
+        function project(nx, ny, nz) {
+          // nx, nz in [-1, 1], ny height
+          var rx = nx * cosY - nz * sinY;
+          var rz = nx * sinY + nz * cosY;
+          var ry = ny * cosP - rz * sinP;
+          var depth = ny * sinP + rz * cosP + 3.2;
+          var persp = 2.6 / Math.max(0.8, depth);
+          return {
+            x: cx + rx * scale * persp,
+            y: cy - ry * scale * persp,
+            depth: depth
+          };
+        }
+
+        // Draw base grid border
+        var corners = [
+          project(-1, 0, -1),
+          project(1, 0, -1),
+          project(1, 0, 1),
+          project(-1, 0, 1)
+        ];
+        ctx.strokeStyle = cOutline;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(corners[0].x, corners[0].y);
+        for (var c = 1; c < 4; c++) ctx.lineTo(corners[c].x, corners[c].y);
+        ctx.closePath();
+        ctx.stroke();
+
+        var quads = [];
+        for (var r = 0; r < rows - 1; r++) {
+          var p0 = r * 2;
+          var p1 = Math.min(PLANE_COUNT - 1, (r + 1) * 2);
+          for (var col = 0; col < cols - 1; col++) {
+            var e0 = col * 2;
+            var e1 = Math.min(PLANE_DIM - 1, (col + 1) * 2);
+
+            var v00 = localTensor[p0 * PLANE_DIM + e0];
+            var v10 = localTensor[p1 * PLANE_DIM + e0];
+            var v11 = localTensor[p1 * PLANE_DIM + e1];
+            var v01 = localTensor[p0 * PLANE_DIM + e1];
+
+            var hasErr = !Number.isFinite(v00) || !Number.isFinite(v10) || !Number.isFinite(v11) || !Number.isFinite(v01);
+            var h00 = Number.isFinite(v00) ? Math.max(-2.5, Math.min(2.5, v00)) * 0.16 : 0.55;
+            var h10 = Number.isFinite(v10) ? Math.max(-2.5, Math.min(2.5, v10)) * 0.16 : 0.55;
+            var h11 = Number.isFinite(v11) ? Math.max(-2.5, Math.min(2.5, v11)) * 0.16 : 0.55;
+            var h01 = Number.isFinite(v01) ? Math.max(-2.5, Math.min(2.5, v01)) * 0.16 : 0.55;
+
+            var nx0 = (col / (cols - 1)) * 2 - 1;
+            var nx1 = ((col + 1) / (cols - 1)) * 2 - 1;
+            var nz0 = (r / (rows - 1)) * 2 - 1;
+            var nz1 = ((r + 1) / (rows - 1)) * 2 - 1;
+
+            var pt0 = project(nx0, h00, nz0);
+            var pt1 = project(nx0, h10, nz1);
+            var pt2 = project(nx1, h11, nz1);
+            var pt3 = project(nx1, h01, nz0);
+
+            var avgVal = hasErr ? 99 : ((v00 + v10 + v11 + v01) * 0.25);
+            var isSelectedPlane = Math.abs(p0 - state.plane) <= 1;
+
+            quads.push({
+              pts: [pt0, pt1, pt2, pt3],
+              depth: (pt0.depth + pt1.depth + pt2.depth + pt3.depth) * 0.25,
+              val: avgVal,
+              hasErr: hasErr,
+              isSelected: isSelectedPlane
+            });
+          }
+        }
+
+        quads.sort(function (a, b) { return b.depth - a.depth; });
+
+        for (var q = 0; q < quads.length; q++) {
+          var item = quads[q];
+          ctx.beginPath();
+          ctx.moveTo(item.pts[0].x, item.pts[0].y);
+          ctx.lineTo(item.pts[1].x, item.pts[1].y);
+          ctx.lineTo(item.pts[2].x, item.pts[2].y);
+          ctx.lineTo(item.pts[3].x, item.pts[3].y);
+          ctx.closePath();
+
+          if (item.hasErr) {
+            ctx.fillStyle = cErr;
+          } else {
+            var n = Math.max(-3, Math.min(3, item.val)) / 3;
+            if (n < 0) ctx.fillStyle = lerpColor(cMid, cNeg, -n);
+            else if (n < 0.65) ctx.fillStyle = lerpColor(cMid, cPos, n / 0.65);
+            else ctx.fillStyle = lerpColor(cPos, cPeak, (n - 0.65) / 0.35);
+          }
+          ctx.fill();
+          ctx.strokeStyle = item.isSelected ? cPrimary : cOutline;
+          ctx.lineWidth = item.isSelected ? 1.2 : 0.45;
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = cText;
+        ctx.font = '500 11px "Geist Mono", monospace';
+        ctx.fillText('3D Bivektorska površina · Aktivna ravan P' + String(state.plane).padStart(2, '0'), 14, 22);
+        ctx.restore();
+      }
+
+      function renderStandingWave(wave) {
+        var canvas = document.getElementById('standing-wave-canvas');
+        if (!canvas) return;
+        var parent = canvas.parentElement;
+        var dpr = window.devicePixelRatio || 1;
+        var w = Math.max(280, parent.clientWidth);
+        var h = Math.max(205, parent.clientHeight);
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+        }
+        var ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        var bg = getTokenColor('--background', '#0c1214');
+        var gridC = getTokenColor('--outline-variant', '#213138');
+        var c1 = getTokenColor('--data-1', '#63c7d6');
+        var c2 = getTokenColor('--data-2', '#87d69b');
+        var c3 = getTokenColor('--data-3', '#e8b954');
+        var cText = getTokenColor('--on-surface-variant', '#94a8b0');
+
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        var padL = 36;
+        var padR = 14;
+        var padT = 18;
+        var padB = 24;
+        var plotW = w - padL - padR;
+        var plotH = h - padT - padB;
+        var midY = padT + plotH * 0.5;
+
+        // Gridlines
+        ctx.strokeStyle = gridC;
+        ctx.lineWidth = 1;
+        [-1, -0.5, 0, 0.5, 1].forEach(function (g) {
+          var y = midY - g * (plotH * 0.44);
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(padL + plotW, y);
+          ctx.stroke();
+        });
+
+        var maxAmp = 2.6;
+        for (var m = 0; m < PLANE_DIM; m++) {
+          var av = Math.abs(wave.localWave[m]);
+          if (av > maxAmp) maxAmp = av;
+        }
+
+        // Standing wave RMS envelope (soft fill)
+        ctx.fillStyle = getTokenColor('--cyan-tint', '#163840');
+        ctx.beginPath();
+        for (var e = 0; e < PLANE_DIM; e++) {
+          var x = padL + (e / (PLANE_DIM - 1)) * plotW;
+          var env = Math.abs(wave.localWave[e]);
+          var yTop = midY - (env / maxAmp) * (plotH * 0.44);
+          if (e === 0) ctx.moveTo(x, yTop);
+          else ctx.lineTo(x, yTop);
+        }
+        for (var e2 = PLANE_DIM - 1; e2 >= 0; e2--) {
+          var x2 = padL + (e2 / (PLANE_DIM - 1)) * plotW;
+          var env2 = Math.abs(wave.localWave[e2]);
+          var yBot = midY + (env2 / maxAmp) * (plotH * 0.44);
+          ctx.lineTo(x2, yBot);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // Reference dashed wave
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = c2;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (var r = 0; r < PLANE_DIM; r++) {
+          var rx = padL + (r / (PLANE_DIM - 1)) * plotW;
+          var ry = midY - (wave.refWave[r] / maxAmp) * (plotH * 0.44);
+          if (r === 0) ctx.moveTo(rx, ry);
+          else ctx.lineTo(rx, ry);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // Local wave solid
+        ctx.strokeStyle = c1;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (var l = 0; l < PLANE_DIM; l++) {
+          var lx = padL + (l / (PLANE_DIM - 1)) * plotW;
+          var ly = midY - (wave.localWave[l] / maxAmp) * (plotH * 0.44);
+          if (l === 0) ctx.moveTo(lx, ly);
+          else ctx.lineTo(lx, ly);
+        }
+        ctx.stroke();
+
+        // Nodal crossings (čvorovi)
+        ctx.fillStyle = c3;
+        for (var n = 1; n < PLANE_DIM; n++) {
+          if ((wave.localWave[n - 1] >= 0 && wave.localWave[n] < 0) || (wave.localWave[n - 1] < 0 && wave.localWave[n] >= 0)) {
+            var nx = padL + ((n - 0.5) / (PLANE_DIM - 1)) * plotW;
+            ctx.beginPath();
+            ctx.arc(nx, midY, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Labels
+        ctx.fillStyle = cText;
+        ctx.font = '500 10px "Geist Mono", monospace';
+        ctx.fillText('+' + maxAmp.toFixed(1), 6, padT + 8);
+        ctx.fillText('0.0', 10, midY + 3);
+        ctx.fillText('-' + maxAmp.toFixed(1), 6, padT + plotH - 2);
+        ctx.fillText('Lokalno (cijan) · Qwen3.8 Ref (isprekidano) · Čvorovi (žuto)', padL, h - 6);
+
+        ctx.restore();
+      }
+
+      function renderPhaseInterference(wave) {
+        var canvas = document.getElementById('phase-interference-canvas');
+        if (!canvas) return;
+        var parent = canvas.parentElement;
+        var dpr = window.devicePixelRatio || 1;
+        var w = Math.max(280, parent.clientWidth);
+        var h = Math.max(205, parent.clientHeight);
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+        }
+        var ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        var bg = getTokenColor('--background', '#0c1214');
+        var gridC = getTokenColor('--outline-variant', '#213138');
+        var c1 = getTokenColor('--data-1', '#63c7d6');
+        var c2 = getTokenColor('--data-2', '#87d69b');
+        var c3 = getTokenColor('--data-3', '#e8b954');
+        var c4 = getTokenColor('--data-4', '#f08c70');
+        var cText = getTokenColor('--on-surface-variant', '#94a8b0');
+
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        // Left side: Polar bivector rotor diagram
+        var polarCx = Math.min(110, w * 0.27);
+        var polarCy = h * 0.52;
+        var polarR = Math.min(72, h * 0.36);
+
+        ctx.strokeStyle = gridC;
+        ctx.lineWidth = 1;
+        [0.45, 0.85, 1.0].forEach(function (ring) {
+          ctx.beginPath();
+          ctx.arc(polarCx, polarCy, polarR * ring, 0, Math.PI * 2);
+          ctx.stroke();
+        });
+        ctx.beginPath();
+        ctx.moveTo(polarCx - polarR, polarCy);
+        ctx.lineTo(polarCx + polarR, polarCy);
+        ctx.moveTo(polarCx, polarCy - polarR);
+        ctx.lineTo(polarCx, polarCy + polarR);
+        ctx.stroke();
+
+        for (var p = 0; p < PAIRS_PER_PLANE; p++) {
+          var rNorm = Math.min(1.2, wave.radii[p] / 2.2);
+          var ang = wave.angles[p];
+          var px = polarCx + Math.cos(ang) * polarR * rNorm;
+          var py = polarCy - Math.sin(ang) * polarR * rNorm;
+          ctx.strokeStyle = p % 2 === 0 ? c1 : c2;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(polarCx, polarCy);
+          ctx.lineTo(px, py);
+          ctx.stroke();
+
+          ctx.fillStyle = Math.abs(wave.phaseDiffs[p]) > 0.35 ? c4 : c1;
+          ctx.beginPath();
+          ctx.arc(px, py, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Right side: Phase interference Δφ across 40 bivector pairs
+        var barLeft = polarCx + polarR + 28;
+        var barRight = w - 16;
+        var barW = Math.max(80, barRight - barLeft);
+        var barTop = 26;
+        var barH = h - 50;
+        var barMid = barTop + barH * 0.5;
+
+        ctx.strokeStyle = gridC;
+        ctx.beginPath();
+        ctx.moveTo(barLeft, barMid);
+        ctx.lineTo(barRight, barMid);
+        ctx.stroke();
+
+        var stepW = barW / PAIRS_PER_PLANE;
+        for (var b = 0; b < PAIRS_PER_PLANE; b++) {
+          var dPhi = wave.phaseDiffs[b];
+          var bh = (dPhi / Math.PI) * (barH * 0.45);
+          var bx = barLeft + b * stepW;
+          var absPhi = Math.abs(dPhi);
+          ctx.fillStyle = absPhi < 0.08 ? c2 : (absPhi < 0.35 ? c3 : c4);
+          if (bh >= 0) {
+            ctx.fillRect(bx + 1, barMid - bh, Math.max(2, stepW - 2), Math.max(2, bh));
+          } else {
+            ctx.fillRect(bx + 1, barMid, Math.max(2, stepW - 2), Math.max(2, -bh));
+          }
+        }
+
+        ctx.fillStyle = cText;
+        ctx.font = '500 10px "Geist Mono", monospace';
+        ctx.fillText('Polarni rotor (40 parova)', 12, 16);
+        ctx.fillText('Interferencija Δφ (rad) po paru', barLeft, 16);
+        ctx.fillText('0 … 39 par', barLeft, h - 8);
+
+        ctx.restore();
+      }
+
+      function renderL2Bars(analysis) {
+        var canvas = document.getElementById('l2-bars-canvas');
+        if (!canvas) return;
+        var parent = canvas.parentElement;
+        var dpr = window.devicePixelRatio || 1;
+        var w = Math.max(300, parent.clientWidth);
+        var h = Math.max(250, parent.clientHeight);
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+        }
+        var ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        var bg = getTokenColor('--background', '#0c1214');
+        var gridC = getTokenColor('--outline-variant', '#213138');
+        var c1 = getTokenColor('--data-1', '#63c7d6');
+        var c2 = getTokenColor('--data-2', '#87d69b');
+        var c3 = getTokenColor('--data-3', '#e8b954');
+        var cErr = getTokenColor('--error', '#f27474');
+        var cText = getTokenColor('--on-surface-variant', '#94a8b0');
+        var cOnSurf = getTokenColor('--on-surface', '#edf3f5');
+
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        var padL = 42;
+        var padR = 14;
+        var padT = 18;
+        var padB = 26;
+        var plotW = w - padL - padR;
+        var plotH = h - padT - padB;
+
+        var maxVal = 12;
+        for (var p = 0; p < PLANE_COUNT; p++) {
+          if (analysis.planeL2Local[p] > maxVal) maxVal = analysis.planeL2Local[p];
+          if (analysis.planeL2Ref[p] > maxVal) maxVal = analysis.planeL2Ref[p];
+        }
+        maxVal = Math.ceil(maxVal * 1.15);
+
+        // Horizontal gridlines
+        ctx.strokeStyle = gridC;
+        ctx.lineWidth = 1;
+        ctx.fillStyle = cText;
+        ctx.font = '500 10px "Geist Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        for (var g = 0; g <= 4; g++) {
+          var v = (maxVal * g) / 4;
+          var gy = padT + plotH - (v / maxVal) * plotH;
+          ctx.beginPath();
+          ctx.moveTo(padL, gy);
+          ctx.lineTo(padL + plotW, gy);
+          ctx.stroke();
+          ctx.fillText(v.toFixed(1), padL - 6, gy);
+        }
+
+        // Bars
+        var step = plotW / PLANE_COUNT;
+        var barW = Math.max(2, step - 2);
+        for (var i = 0; i < PLANE_COUNT; i++) {
+          var val = analysis.planeL2Local[i];
+          var bh = (val / maxVal) * plotH;
+          var bx = padL + i * step + 1;
+          var by = padT + plotH - bh;
+          var isSel = i === state.plane;
+          if (analysis.planeHasAnomaly[i]) {
+            ctx.fillStyle = cErr;
+          } else if (Math.abs(val - analysis.planeL2Ref[i]) > analysis.planeL2Ref[i] * 0.25) {
+            ctx.fillStyle = c3;
+          } else {
+            ctx.fillStyle = c1;
+          }
+          ctx.fillRect(bx, by, barW, Math.max(2, bh));
+          if (isSel) {
+            ctx.strokeStyle = cOnSurf;
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(bx - 0.5, padT, barW + 1, plotH);
+          }
+        }
+
+        // Reference L2 curve
+        ctx.strokeStyle = c2;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        for (var j = 0; j < PLANE_COUNT; j++) {
+          var rx = padL + j * step + step * 0.5;
+          var ry = padT + plotH - (analysis.planeL2Ref[j] / maxVal) * plotH;
+          if (j === 0) ctx.moveTo(rx, ry);
+          else ctx.lineTo(rx, ry);
+        }
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = cText;
+        for (var xl = 0; xl < PLANE_COUNT; xl += 8) {
+          ctx.fillText('P' + xl, padL + (xl + 0.5) * step, padT + plotH + 6);
+        }
+
+        ctx.restore();
+      }
+
+      function renderLayerStrip() {
+        var grid = document.getElementById('layer-blocks-grid');
+        if (!grid) return;
+        grid.innerHTML = '';
+        for (var b = 0; b < 16; b++) {
+          var cluster = document.createElement('div');
+          cluster.className = 'block-cluster';
+          cluster.title = 'Blok ' + (b + 1) + ' (slojevi ' + (b * 4) + '–' + (b * 4 + 3) + ')';
+          for (var s = 0; s < 4; s++) {
+            var idx = b * 4 + s;
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'layer-cell';
+            if (s === 3) btn.classList.add('is-attn');
+            if (idx === state.layer) btn.classList.add('is-active');
+            var audit = layerAudit[idx];
+            if (audit) {
+              if (!audit.passed) btn.classList.add('has-anomaly');
+              else btn.classList.add('is-verified');
+            }
+            btn.setAttribute('aria-label', 'Sloj ' + idx + (s === 3 ? ' Gated Attention' : ' Gated DeltaNet'));
+            btn.title = 'Sloj ' + idx + ' · ' + (s === 3 ? 'Gated Attention' : 'Gated DeltaNet');
+            (function (targetLayer) {
+              btn.onclick = function () { selectLayer(targetLayer); };
+            })(idx);
+            cluster.appendChild(btn);
+          }
+          grid.appendChild(cluster);
+        }
+      }
+
+      function renderParityTable(analysis) {
+        var tbody = document.getElementById('parity-table-body');
+        if (!tbody) return;
+        tbody.innerHTML = '';
+
+        // Show active layer + neighborhood (6 layers around active)
+        var start = Math.max(0, Math.min(LAYER_COUNT - 6, state.layer - 2));
+        for (var l = start; l < start + 6; l++) {
+          var meta = getLayerMeta(l);
+          var audit = layerAudit[l];
+          var tr = document.createElement('tr');
+          if (l === state.layer) {
+            tr.style.background = getTokenColor('--cyan-tint', '#163840');
+          }
+
+          var l2PreTxt = audit ? audit.l2Pre.toFixed(3) : '—';
+          var l2PostTxt = audit ? audit.l2Post.toFixed(3) : '—';
+          var dNormTxt = audit ? audit.deltaNorm.toFixed(4) : '—';
+          var cosTxt = audit ? audit.cosSim.toFixed(5) : 'nije skenirano';
+          var anomCell = '';
+          if (!audit) {
+            anomCell = '<span class="status-chip chip-cyan">Na čekanju</span>';
+          } else if (audit.anomalyCount > 0) {
+            anomCell = '<span class="status-chip chip-error">' + audit.anomalyCount + ' NaN/Inf</span>';
+          } else if (!audit.passed) {
+            anomCell = '<span class="status-chip chip-warn">cos &lt; 0.999</span>';
+          } else {
+            anomCell = '<span class="status-chip chip-sage">0 · OK</span>';
+          }
+
+          tr.innerHTML =
+            '<td>Sloj ' + String(l).padStart(2, '0') + (l === state.layer ? ' ★' : '') + '</td>' +
+            '<td>' + (meta.isAttn ? 'Gated Attn' : 'DeltaNet') + '</td>' +
+            '<td class="num">' + l2PreTxt + '</td>' +
+            '<td class="num">' + l2PostTxt + '</td>' +
+            '<td class="num">' + dNormTxt + '</td>' +
+            '<td class="num">' + cosTxt + '</td>' +
+            '<td>' + anomCell + '</td>';
+
+          (function (layerTarget) {
+            tr.style.cursor = 'pointer';
+            tr.onclick = function () { selectLayer(layerTarget); };
+          })(l);
+          tbody.appendChild(tr);
+        }
+      }
+
+      function renderMTPHeads(analysis) {
+        var grid = document.getElementById('mtp-heads-grid');
+        if (!grid) return;
+        grid.innerHTML = '';
+
+        var kCount = state.scenario === 'mtp_k4' ? 4 : 2;
+        var chip = document.getElementById('mtp-status-chip');
+        if (chip) {
+          chip.textContent = state.useRMSNorm ? ('MTP K=' + kCount + ' izotropno') : ('MTP K=' + kCount + ' anizotropno');
+          chip.className = 'status-chip ' + (state.useRMSNorm && analysis.anomalies.length === 0 ? 'chip-cyan' : 'chip-warn');
+        }
+
+        for (var k = 1; k <= kCount; k++) {
+          var stability = Math.max(0.75, analysis.cosSim - (k - 1) * 0.00018);
+          var entropy = (1.18 + (k - 1) * 0.24 + (state.useRMSNorm ? 0 : 0.92)).toFixed(3);
+          var topTokenId = (14280 + state.layer * 137 + k * 7919) % VOCAB_SIZE;
+
+          var card = document.createElement('div');
+          card.className = 'mtp-head-card';
+          card.innerHTML =
+            '<span class="data-label">MTP glava k=' + k + ' (t+' + k + ')</span>' +
+            '<div class="mini-stat-val">Token #' + topTokenId + '</div>' +
+            '<div class="metric-delta">' +
+            '<span class="' + (stability >= 0.999 ? 'delta-positive' : 'delta-warn') + '">cos ' + stability.toFixed(5) + '</span>' +
+            '<span>H=' + entropy + ' nat</span>' +
+            '</div>';
+          grid.appendChild(card);
+        }
+      }
+
+      function updateDashboardUI() {
+        var analysis = analyzeTensor();
+        var wave = analyzePlaneWaves(state.plane);
+        var meta = getLayerMeta(state.layer);
+
+        // KPI updates
+        var elLayerTitle = document.getElementById('kpi-layer-title');
+        var elLayerType = document.getElementById('kpi-layer-type');
+        if (elLayerTitle) elLayerTitle.textContent = 'Sloj ' + String(state.layer).padStart(2, '0') + ' / 63';
+        if (elLayerType) elLayerType.textContent = 'Blok ' + meta.block + '/16 · ' + meta.typeName + ' (' + meta.headsInfo + ')';
+
+        var elCos = document.getElementById('kpi-cosine');
+        var elParityBadge = document.getElementById('kpi-parity-badge');
+        if (elCos) elCos.textContent = analysis.cosSim.toFixed(5);
+        if (elParityBadge) {
+          if (analysis.passed) {
+            elParityBadge.textContent = 'PROLAZ ≥ 0.999';
+            elParityBadge.className = 'status-chip chip-sage';
+          } else {
+            elParityBadge.textContent = 'ODSTUPANJE < 0.999';
+            elParityBadge.className = 'status-chip chip-error';
+          }
+        }
+
+        var elL2Post = document.getElementById('kpi-l2-post');
+        var elL2Delta = document.getElementById('kpi-l2-delta');
+        var dNorm = Math.abs(analysis.l2Post - preNormL2);
+        if (elL2Post) elL2Post.textContent = preNormL2.toFixed(2) + ' → ' + analysis.l2Post.toFixed(2);
+        if (elL2Delta) elL2Delta.textContent = '|Δ norm|: ' + dNorm.toFixed(4) + ' · Izotropija ' + analysis.isotropyPct.toFixed(1) + '%';
+
+        var elAnomCount = document.getElementById('kpi-anomaly-count');
+        var elAnomBadge = document.getElementById('kpi-anomaly-badge');
+        if (elAnomCount) elAnomCount.textContent = String(analysis.anomalies.length);
+        if (elAnomBadge) {
+          if (analysis.anomalies.length === 0) {
+            elAnomBadge.textContent = 'Integritet OK';
+            elAnomBadge.className = 'status-chip chip-sage';
+          } else {
+            elAnomBadge.textContent = 'Detektovano NaN/Inf';
+            elAnomBadge.className = 'status-chip chip-error';
+          }
+        }
+
+        var elLat = document.getElementById('kpi-latency');
+        var elThru = document.getElementById('kpi-throughput');
+        if (elLat) elLat.textContent = state.lastLatencyMs.toFixed(2) + ' ms';
+        if (elThru) {
+          var pps = Math.round(1000 / Math.max(0.05, state.lastLatencyMs));
+          elThru.textContent = pps + ' prolaza/s · ' + state.webgpuLabel;
+        }
+
+        // L2 isotropy badge
+        var l2Badge = document.getElementById('l2-isotropy-badge');
+        if (l2Badge) {
+          if (analysis.anomalies.length > 0) {
+            l2Badge.textContent = 'Anomalija u ravni';
+            l2Badge.className = 'status-chip chip-error';
+          } else if (analysis.isotropyPct < 90) {
+            l2Badge.textContent = 'Anizotropni drift (' + analysis.isotropyPct.toFixed(0) + '%)';
+            l2Badge.className = 'status-chip chip-warn';
+          } else {
+            l2Badge.textContent = 'Izotropija ' + analysis.isotropyPct.toFixed(1) + '%';
+            l2Badge.className = 'status-chip chip-sage';
+          }
+        }
+
+        // Standing wave panel metrics
+        var waveSub = document.getElementById('wave-panel-subtitle');
+        if (waveSub) {
+          waveSub.textContent = 'Aktivna ravan ' + String(state.plane).padStart(2, '0') + ' (elementi 0–79 · 40 parova) u odnosu na Qwen3.8-27B referencu.';
+        }
+        var elSwr = document.getElementById('wave-swr');
+        var elPhi = document.getElementById('wave-phase-shift');
+        var elMod = document.getElementById('wave-dom-mode');
+        var elCoh = document.getElementById('wave-coherence');
+        if (elSwr) elSwr.textContent = wave.swr.toFixed(2);
+        if (elPhi) elPhi.textContent = wave.meanDeltaPhi.toFixed(3) + ' rad';
+        if (elMod) elMod.textContent = 'k = ' + wave.domMode;
+        if (elCoh) elCoh.textContent = wave.coherence.toFixed(1) + '%';
+
+        // Anomaly detail list
+        var anomList = document.getElementById('anomaly-detail-list');
+        if (anomList) {
+          if (analysis.anomalies.length === 0) {
+            anomList.textContent = 'Nisu detektovane NaN niti ±Inf vrednosti u svih 5120 elemenata aktivnog sloja ' + state.layer + '.';
+            anomList.style.color = getTokenColor('--on-surface-variant', '#94a8b0');
+          } else {
+            var itemsTxt = analysis.anomalies.slice(0, 6).map(function (a) {
+              return a.kind + ' na ravni P' + String(a.plane).padStart(2, '0') + ' [elem ' + a.elem + ', D=' + a.globalIdx + ']';
+            }).join(' · ');
+            if (analysis.anomalies.length > 6) itemsTxt += ' (+ još ' + (analysis.anomalies.length - 6) + ')';
+            anomList.textContent = 'UPOZORENJE: ' + itemsTxt + ' — Preporuka: izolujte ravan i aktivirajte RMSNorm sanitaciju.';
+            anomList.style.color = getTokenColor('--error', '#f27474');
+          }
+        }
+
+        updateHeatmapInspector(analysis);
+        renderLayerStrip();
+        renderParityTable(analysis);
+        renderMTPHeads(analysis);
+
+        if (state.heatmapView === '2d') renderHeatmap2D(analysis);
+        else renderHeatmap3D();
+
+        renderStandingWave(wave);
+        renderPhaseInterference(wave);
+        renderL2Bars(analysis);
+      }
+
+      function updateHeatmapInspector(analysis) {
+        var p = hoverCell.plane;
+        var e = hoverCell.elem;
+        var globalIdx = p * PLANE_DIM + e;
+        var val = localTensor[globalIdx];
+        var planeL2 = analysis ? analysis.planeL2Local[p] : 0;
+
+        var elCoord = document.getElementById('insp-coord');
+        var elVal = document.getElementById('insp-val');
+        var elL2 = document.getElementById('insp-plane-l2');
+        var elStat = document.getElementById('insp-status');
+
+        if (elCoord) elCoord.textContent = 'Ravan ' + String(p).padStart(2, '0') + ' · Element ' + String(e).padStart(2, '0') + ' (D=' + String(globalIdx).padStart(4, '0') + ')';
+        if (elVal) elVal.textContent = Number.isFinite(val) ? (val >= 0 ? '+' : '') + val.toFixed(4) : String(val);
+        if (elL2) elL2.textContent = planeL2.toFixed(3);
+        if (elStat) {
+          if (Number.isNaN(val)) {
+            elStat.textContent = 'NaN anomalija';
+            elStat.className = 'status-chip chip-error';
+          } else if (!Number.isFinite(val)) {
+            elStat.textContent = 'Inf anomalija';
+            elStat.className = 'status-chip chip-warn';
+          } else {
+            elStat.textContent = 'Normalno';
+            elStat.className = 'status-chip chip-sage';
+          }
+        }
+      }
+
+      // State persistence via Gemini Notebook Shim API
+      async function saveAppState() {
+        if (!window.notebookAppApi || typeof window.notebookAppApi.setAppState !== 'function') return;
+        try {
+          await window.notebookAppApi.setAppState({
+            layer: state.layer,
+            plane: state.plane,
+            passes: state.passes,
+            mode: state.mode,
+            useRMSNorm: state.useRMSNorm,
+            scenario: state.scenario,
+            heatmapView: state.heatmapView
+          });
+        } catch (err) {
+          // Ignore persistence errors silently
+        }
+      }
+
+      // Hoisted global handlers for HTML attributes
+      window.selectLayer = function (idx) {
+        var clamped = Math.max(0, Math.min(63, parseInt(idx, 10) || 0));
+        state.layer = clamped;
+        var slider = document.getElementById('slider-layer');
+        var num = document.getElementById('input-layer');
+        if (slider) slider.value = clamped;
+        if (num) num.value = clamped;
+        generateLayerReference(clamped);
+        buildLocalFromReference();
+        updateDashboardUI();
+        saveAppState();
+      };
+
+      window.syncLayerFromSlider = function (val) {
+        var v = Math.max(0, Math.min(63, parseInt(val, 10) || 0));
+        var num = document.getElementById('input-layer');
+        if (num) num.value = v;
+        state.layer = v;
+        generateLayerReference(v);
+        buildLocalFromReference();
+        updateDashboardUI();
+        saveAppState();
+      };
+
+      window.syncLayerFromNumber = function (val) {
+        var v = Math.max(0, Math.min(63, parseInt(val, 10) || 0));
+        var slider = document.getElementById('slider-layer');
+        if (slider) slider.value = v;
+        state.layer = v;
+        generateLayerReference(v);
+        buildLocalFromReference();
+        updateDashboardUI();
+        saveAppState();
+      };
+
+      window.stepLayer = function (delta) {
+        window.selectLayer((state.layer + delta + LAYER_COUNT) % LAYER_COUNT);
+      };
+
+      window.syncPlaneFromSlider = function (val) {
+        var v = Math.max(0, Math.min(63, parseInt(val, 10) || 0));
+        var num = document.getElementById('input-plane');
+        if (num) num.value = v;
+        state.plane = v;
+        hoverCell.plane = v;
+        updateDashboardUI();
+        saveAppState();
+      };
+
+      window.syncPlaneFromNumber = function (val) {
+        var v = Math.max(0, Math.min(63, parseInt(val, 10) || 0));
+        var slider = document.getElementById('slider-plane');
+        if (slider) slider.value = v;
+        state.plane = v;
+        hoverCell.plane = v;
+        updateDashboardUI();
+        saveAppState();
+      };
+
+      window.syncPassesFromSlider = function (val) {
+        var v = Math.max(1, Math.min(64, parseInt(val, 10) || 8));
+        var num = document.getElementById('input-passes');
+        if (num) num.value = v;
+        state.passes = v;
+        generateLayerReference(state.layer);
+        buildLocalFromReference();
+        updateDashboardUI();
+        saveAppState();
+      };
+
+      window.syncPassesFromNumber = function (val) {
+        var v = Math.max(1, Math.min(64, parseInt(val, 10) || 8));
+        var slider = document.getElementById('slider-passes');
+        if (slider) slider.value = v;
+        state.passes = v;
+        generateLayerReference(state.layer);
+        buildLocalFromReference();
+        updateDashboardUI();
+        saveAppState();
+      };
+
+      window.changeScenario = function (val) {
+        state.scenario = val;
+        if (val === 'anisotropic') {
+          window.setRMSNorm(false, true);
+        } else if (val === 'reference' || val === 'mtp_k4') {
+          window.setRMSNorm(true, true);
+        }
+        generateLayerReference(state.layer);
+        buildLocalFromReference();
+        appendLog('Promenjen scenario inspekcije: ' + val, val === 'nan_inf' ? 'err' : 'ok');
+        updateDashboardUI();
+        saveAppState();
+      };
+
+      window.setRotationMode = function (mode) {
+        state.mode = mode;
+        var bSpin = document.getElementById('mode-spin');
+        var bFlip = document.getElementById('mode-flip');
+        if (bSpin) bSpin.classList.toggle('active', mode === 'spin');
+        if (bFlip) bFlip.classList.toggle('active', mode === 'flip90');
+        generateLayerReference(state.layer);
+        buildLocalFromReference();
+        updateDashboardUI();
+        saveAppState();
+      };
+
+      window.setRMSNorm = function (enabled, skipRebuild) {
+        state.useRMSNorm = Boolean(enabled);
+        var bOn = document.getElementById('rms-on');
+        var bOff = document.getElementById('rms-off');
+        if (bOn) bOn.classList.toggle('active', state.useRMSNorm);
+        if (bOff) bOff.classList.toggle('active', !state.useRMSNorm);
+        if (!skipRebuild) {
+          generateLayerReference(state.layer);
+          buildLocalFromReference();
+          appendLog('Izotropna RMSNorm po ravni ' + (state.useRMSNorm ? 'uključena' : 'isključena') + '.', state.useRMSNorm ? 'ok' : 'warn');
+          updateDashboardUI();
+          saveAppState();
+        }
+      };
+
+      window.setHeatmapView = function (view) {
+        state.heatmapView = view;
+        var b2d = document.getElementById('view-2d-btn');
+        var b3d = document.getElementById('view-3d-btn');
+        var c3d = document.getElementById('controls-3d');
+        if (b2d) b2d.classList.toggle('active', view === '2d');
+        if (b3d) b3d.classList.toggle('active', view === '3d');
+        if (c3d) c3d.style.display = view === '3d' ? 'flex' : 'none';
+        updateDashboardUI();
+        saveAppState();
+      };
+
+      window.adjust3DCamera = function (action) {
+        if (action === 'zoomIn') state.zoom = Math.min(2.0, state.zoom + 0.15);
+        else if (action === 'zoomOut') state.zoom = Math.max(0.6, state.zoom - 0.15);
+        else {
+          state.yaw = -0.62;
+          state.pitch = 0.58;
+          state.zoom = 1.0;
+        }
+        renderHeatmap3D();
+      };
+
+      window.runComputePass = async function () {
+        if (state.webgpuReady && gpuCtx.device && gpuCtx.pipelineSpin) {
+          await executeWebGPUKernel(state.passes);
+        } else {
+          applyPassesCPU(state.passes, state.mode, state.useRMSNorm, false);
+        }
+        state.passCounter += state.passes;
+        updateDashboardUI();
+      };
+
+      window.toggleAutoSpin = function () {
+        state.autoSpin = !state.autoSpin;
+        var btn = document.getElementById('btn-autorotate');
+        if (btn) {
+          btn.classList.toggle('btn-primary', state.autoSpin);
+          btn.textContent = state.autoSpin ? 'Zaustavi rotaciju' : 'Auto-rotacija';
+        }
+        cancelAnimationFrame(autoSpinRaf);
+        if (state.autoSpin) {
+          var lastTs = performance.now();
+          var tick = function (ts) {
+            if (!state.autoSpin) return;
+            if (ts - lastTs > 90) {
+              lastTs = ts;
+              applyPassesCPU(1, state.mode, state.useRMSNorm, true);
+              updateDashboardUI();
+            }
+            autoSpinRaf = requestAnimationFrame(tick);
+          };
+          autoSpinRaf = requestAnimationFrame(tick);
+        }
+      };
+
+      window.scanAll64Layers = function () {
+        var savedLayer = state.layer;
+        var passCount = 0;
+        var anomalyLayers = 0;
+        for (var l = 0; l < LAYER_COUNT; l++) {
+          state.layer = l;
+          generateLayerReference(l);
+          buildLocalFromReference();
+          var res = analyzeTensor();
+          if (res.passed) passCount++;
+          if (res.anomalies.length > 0) anomalyLayers++;
+        }
+        state.layer = savedLayer;
+        generateLayerReference(savedLayer);
+        buildLocalFromReference();
+        appendLog('Skenirano svih 64 slojeva (0–63): ' + passCount + '/64 PROLAZ (cosSim ≥ 0.999), slojeva sa NaN/Inf: ' + anomalyLayers + '.', passCount === 64 ? 'ok' : 'warn');
+        updateDashboardUI();
+      };
+
+      window.resetEngineState = function (btn) {
+        if (btn && btn.dataset.armed !== 'true') {
+          btn.dataset.armed = 'true';
+          btn.classList.add('btn-danger-armed');
+          btn.textContent = 'Potvrdi reset';
+          setTimeout(function () {
+            if (btn.dataset.armed === 'true') {
+              btn.dataset.armed = 'false';
+              btn.classList.remove('btn-danger-armed');
+              btn.textContent = 'Resetuj';
+            }
+          }, 3500);
+          return;
+        }
+        if (btn) {
+          btn.dataset.armed = 'false';
+          btn.classList.remove('btn-danger-armed');
+          btn.textContent = 'Resetuj';
+        }
+        state.autoSpin = false;
+        cancelAnimationFrame(autoSpinRaf);
+        var btnAuto = document.getElementById('btn-autorotate');
+        if (btnAuto) {
+          btnAuto.classList.remove('btn-primary');
+          btnAuto.textContent = 'Auto-rotacija';
+        }
+        uploadedBaseTensor = null;
+        layerAudit = new Array(LAYER_COUNT);
+        state.layer = 0;
+        state.plane = 0;
+        state.passes = 8;
+        state.mode = 'spin';
+        state.useRMSNorm = true;
+        state.scenario = 'reference';
+        state.sourceLabel = 'Qwen3.8-27B sintetisani sloj';
+        var elSrc = document.getElementById('file-source-label');
+        if (elSrc) elSrc.textContent = 'Izvor tenzora: ' + state.sourceLabel;
+
+        var sLayer = document.getElementById('slider-layer');
+        var nLayer = document.getElementById('input-layer');
+        var sPlane = document.getElementById('slider-plane');
+        var nPlane = document.getElementById('input-plane');
+        var sPass = document.getElementById('slider-passes');
+        var nPass = document.getElementById('input-passes');
+        var selScen = document.getElementById('select-scenario');
+        if (sLayer) sLayer.value = 0;
+        if (nLayer) nLayer.value = 0;
+        if (sPlane) sPlane.value = 0;
+        if (nPlane) nPlane.value = 0;
+        if (sPass) sPass.value = 8;
+        if (nPass) nPass.value = 8;
+        if (selScen) selScen.value = 'reference';
+
+        window.setRotationMode('spin');
+        window.setRMSNorm(true, true);
+        generateLayerReference(0);
+        buildLocalFromReference();
+        appendLog('Stanje motora resetovano na podrazumevane Qwen3.8-27B parametre.', 'ok');
+        updateDashboardUI();
+        saveAppState();
+      };
+
+      // Real WebGPU WGSL Compute Pipeline (with clean fallback if unavailable)
+      window.initWebGPU = async function () {
+        var banner = document.getElementById('engine-banner');
+        var bannerTxt = document.getElementById('engine-banner-text');
+        if (!navigator.gpu) {
+          state.webgpuReady = false;
+          state.webgpuLabel = 'Float32 CPU ogledalo';
+          if (banner) banner.className = 'inline-notice chip-warn';
+          if (bannerTxt) bannerTxt.textContent = 'WebGPU API nije detektovan u ovom pregledaču — nastavljen je deterministički Float32 CPU režim sa punim paritetom.';
+          appendLog('navigator.gpu nije dostupan; aktivan je Float32 CPU fallback.', 'warn');
+          updateDashboardUI();
+          return;
+        }
+        try {
+          var adapter = await navigator.gpu.requestAdapter();
+          if (!adapter) throw new Error('GPU adapter nije pronađen.');
+          var device = await adapter.requestDevice();
+          gpuCtx.device = device;
+
+          var wgslCode =
+            '@group(0) @binding(0) var<storage, read_write> planes : array<f32>;\n' +
+            'struct Params { angle : f32, useRMS : u32, planeDim : u32, _pad : u32 };\n' +
+            '@group(0) @binding(1) var<uniform> cfg : Params;\n' +
+            'var<workgroup> sharedSq : array<f32, 80>;\n' +
+            '@compute @workgroup_size(80)\n' +
+            'fn main(@builtin(workgroup_id) wg : vec3<u32>, @builtin(local_invocation_id) lid : vec3<u32>) {\n' +
+            '  let p = wg.x;\n' +
+            '  let e = lid.x;\n' +
+            '  let idx = p * cfg.planeDim + e;\n' +
+            '  var val = planes[idx];\n' +
+            '  let pairIdx = e / 2u;\n' +
+            '  let isOdd = (e % 2u) == 1u;\n' +
+            '  let basePair = p * cfg.planeDim + pairIdx * 2u;\n' +
+            '  let x0 = planes[basePair];\n' +
+            '  let x1 = planes[basePair + 1u];\n' +
+            '  let c = cos(cfg.angle);\n' +
+            '  let s = sin(cfg.angle);\n' +
+            '  workgroupBarrier();\n' +
+            '  if (isOdd) { val = x0 * s + x1 * c; } else { val = x0 * c - x1 * s; }\n' +
+            '  sharedSq[e] = val * val;\n' +
+            '  workgroupBarrier();\n' +
+            '  if (cfg.useRMS == 1u) {\n' +
+            '    var sumSq : f32 = 0.0;\n' +
+            '    for (var i : u32 = 0u; i < 80u; i = i + 1u) { sumSq = sumSq + sharedSq[i]; }\n' +
+            '    let rms = sqrt(max(1e-6, sumSq / 80.0));\n' +
+            '    val = val / rms;\n' +
+            '  }\n' +
+            '  planes[idx] = val;\n' +
+            '}\n';
+
+          var module = device.createShaderModule({ code: wgslCode });
+          gpuCtx.pipelineSpin = device.createComputePipeline({
+            layout: 'auto',
+            compute: { module: module, entryPoint: 'main' }
+          });
+
+          state.webgpuReady = true;
+          state.webgpuLabel = 'WebGPU WGSL (64 wg × 80)';
+          if (banner) banner.className = 'inline-notice chip-sage';
+          if (bannerTxt) bannerTxt.textContent = 'WebGPU uređaj aktivan: WGSL kompjutski cevovod kompajliran za 64 disjunktnih radnih grupa (5120-D).';
+          appendLog('WebGPU adapter i WGSL šejder uspešno inicijalizovani (64 workgroups × 80 threads).', 'ok');
+          await executeWebGPUKernel(1);
+          updateDashboardUI();
+        } catch (e) {
+          state.webgpuReady = false;
+          state.webgpuLabel = 'Float32 CPU ogledalo';
+          if (banner) banner.className = 'inline-notice chip-warn';
+          if (bannerTxt) bannerTxt.textContent = 'WebGPU inicijalizacija preusmerena na Float32 CPU ogledalo (' + e.message + ').';
+          appendLog('WebGPU fallback na CPU: ' + e.message, 'warn');
+          updateDashboardUI();
+        }
+      };
+
+      async function executeWebGPUKernel(passes) {
+        if (!gpuCtx.device || !gpuCtx.pipelineSpin) return;
+        var device = gpuCtx.device;
+        var t0 = performance.now();
+        var byteSize = localTensor.byteLength;
+
+        var storageBuf = device.createBuffer({
+          size: byteSize,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
+        });
+        device.queue.writeBuffer(storageBuf, 0, localTensor);
+
+        var angle = (state.mode === 'flip90' ? Math.PI * 0.5 : 0.14) * passes;
+        var paramData = new ArrayBuffer(16);
+        var dv = new DataView(paramData);
+        dv.setFloat32(0, angle, true);
+        dv.setUint32(4, state.useRMSNorm ? 1 : 0, true);
+        dv.setUint32(8, PLANE_DIM, true);
+        dv.setUint32(12, 0, true);
+
+        var uniformBuf = device.createBuffer({
+          size: 16,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+        });
+        device.queue.writeBuffer(uniformBuf, 0, paramData);
+
+        var bindGroup = device.createBindGroup({
+          layout: gpuCtx.pipelineSpin.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: storageBuf } },
+            { binding: 1, resource: { buffer: uniformBuf } }
+          ]
+        });
+
+        var readBuf = device.createBuffer({
+          size: byteSize,
+          usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
+        });
+
+        var encoder = device.createCommandEncoder();
+        var pass = encoder.beginComputePass({ label: 'Bivector64_WGSL_Pass' });
+        pass.setPipeline(gpuCtx.pipelineSpin);
+        pass.setBindGroup(0, bindGroup);
+        pass.dispatchWorkgroups(PLANE_COUNT);
+        pass.end();
+        encoder.copyBufferToBuffer(storageBuf, 0, readBuf, 0, byteSize);
+        device.queue.submit([encoder.finish()]);
+
+        await readBuf.mapAsync(GPUMapMode.READ);
+        var outView = new Float32Array(readBuf.getMappedRange());
+        localTensor.set(outView);
+        readBuf.unmap();
+        storageBuf.destroy();
+        uniformBuf.destroy();
+        readBuf.destroy();
+
+        // Keep reference aligned by identical rotor angle
+        var cosA = Math.cos(angle);
+        var sinA = Math.sin(angle);
+        for (var pr = 0; pr < PLANE_COUNT; pr++) {
+          var br = pr * PLANE_DIM;
+          for (var pair = 0; pair < PAIRS_PER_PLANE; pair++) {
+            var j0 = br + pair * 2;
+            var j1 = j0 + 1;
+            var rx0 = refTensor[j0];
+            var rx1 = refTensor[j1];
+            refTensor[j0] = rx0 * cosA - rx1 * sinA;
+            refTensor[j1] = rx0 * sinA + rx1 * cosA;
+          }
+        }
+
+        state.lastLatencyMs = Math.max(0.08, performance.now() - t0);
+        appendLog('WebGPU WGSL prolaz (' + passes + '×) završen za ' + state.lastLatencyMs.toFixed(2) + ' ms.', 'ok');
+      }
+
+      // .swan & Float32 .bmp file loader
+      window.triggerFileUpload = function () {
+        var inp = document.getElementById('file-loader-input');
+        if (inp) inp.click();
+      };
+
+      window.handleBinaryFileLoad = async function (inputEl) {
+        if (!inputEl || !inputEl.files || !inputEl.files[0]) return;
+        var file = inputEl.files[0];
+        try {
+          var buf = await file.arrayBuffer();
+          var dv = new DataView(buf);
+          var loadedFloats = null;
+
+          if (file.name.toLowerCase().endsWith('.bmp') && buf.byteLength > 54 && dv.getUint16(0, true) === 0x424D) {
+            var pixelOffset = dv.getUint32(10, true);
+            var available = Math.floor((buf.byteLength - pixelOffset) / 4);
+            loadedFloats = new Float32Array(buf, pixelOffset, Math.min(HIDDEN_DIM, available));
+            appendLog('BMPFloat32 učitan (' + file.name + '): preskočeno ' + pixelOffset + 'B zaglavlja, učitano ' + loadedFloats.length + ' vrednosti.', 'ok');
+          } else if (file.name.toLowerCase().endsWith('.swan') && buf.byteLength > 16) {
+            // SWAN.ksy: magic + header_len (u32 at offset 4 or 8) + JSON catalog + f32 payload
+            var headerLen = dv.getUint32(4, true);
+            var payloadOffset = (headerLen > 0 && headerLen < buf.byteLength - 16) ? (8 + headerLen) : 0;
+            var rem = buf.byteLength - payloadOffset;
+            var alignedOffset = payloadOffset + (rem % 4);
+            var count = Math.floor((buf.byteLength - alignedOffset) / 4);
+            loadedFloats = new Float32Array(buf.slice(alignedOffset, alignedOffset + Math.min(HIDDEN_DIM, count) * 4));
+            appendLog('.swan fajl učitan (' + file.name + '): JSON katalog ' + headerLen + 'B, f32 payload ' + loadedFloats.length + ' elemenata.', 'ok');
+          } else {
+            var rawCount = Math.floor(buf.byteLength / 4);
+            loadedFloats = new Float32Array(buf.slice(0, Math.min(HIDDEN_DIM, rawCount) * 4));
+            appendLog('Binarni f32 bafer učitan (' + file.name + '): ' + loadedFloats.length + ' elemenata.', 'ok');
+          }
+
+          if (loadedFloats && loadedFloats.length > 0) {
+            uploadedBaseTensor = new Float32Array(HIDDEN_DIM);
+            for (var i = 0; i < HIDDEN_DIM; i++) {
+              uploadedBaseTensor[i] = loadedFloats[i % loadedFloats.length];
+            }
+            state.sourceLabel = file.name;
+            var elSrc = document.getElementById('file-source-label');
+            if (elSrc) elSrc.textContent = 'Izvor tenzora: ' + file.name;
+            buildLocalFromReference();
+            updateDashboardUI();
+          }
+        } catch (err) {
+          appendLog('Greška pri čitanju binarnog fajla: ' + err.message, 'err');
+        }
+        inputEl.value = '';
+      };
+
+      window.exportTelemetryCSV = function () {
+        var analysis = analyzeTensor();
+        var lines = ['ravan,l2_lokalno,l2_qwen38_ref,razlika_l2,anomalija_nan_inf'];
+        for (var p = 0; p < PLANE_COUNT; p++) {
+          var l2L = analysis.planeL2Local[p].toFixed(6);
+          var l2R = analysis.planeL2Ref[p].toFixed(6);
+          var diff = Math.abs(analysis.planeL2Local[p] - analysis.planeL2Ref[p]).toFixed(6);
+          lines.push(p + ',' + l2L + ',' + l2R + ',' + diff + ',' + (analysis.planeHasAnomaly[p] ? 'DA' : 'NE'));
+        }
+        var csv = lines.join('\n');
+        var fname = 'qwen38_sloj_' + String(state.layer).padStart(2, '0') + '_ravni.csv';
+        if (window.notebookAppApi && typeof window.notebookAppApi.triggerFileDownload === 'function') {
+          window.notebookAppApi.triggerFileDownload({
+            content: csv,
+            contentType: 'text/csv',
+            encoding: 'UTF-8',
+            filename: fname
+          });
+        } else {
+          var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = fname;
+          a.click();
+          URL.revokeObjectURL(url);
+        }
+        appendLog('Izvezen CSV izveštaj pariteta za sloj ' + state.layer + ' (' + fname + ').', 'ok');
+      };
+
+      // Interactive canvas pointer handlers
+      function setupCanvasInteractions() {
+        var hmCanvas = document.getElementById('heatmap-canvas');
+        var hmStage = document.getElementById('heatmap-stage');
+        if (hmCanvas && hmStage) {
+          hmCanvas.addEventListener('pointerdown', function (ev) {
+            if (state.heatmapView === '3d') {
+              isDragging3D = true;
+              dragStart.x = ev.clientX;
+              dragStart.y = ev.clientY;
+              dragStart.yaw = state.yaw;
+              dragStart.pitch = state.pitch;
+              return;
+            }
+            pick2DCell(ev, true);
+          });
+
+          hmCanvas.addEventListener('pointermove', function (ev) {
+            if (state.heatmapView === '3d') {
+              if (!isDragging3D) return;
+              var dx = ev.clientX - dragStart.x;
+              var dy = ev.clientY - dragStart.y;
+              state.yaw = dragStart.yaw + dx * 0.008;
+              state.pitch = Math.max(0.15, Math.min(1.35, dragStart.pitch + dy * 0.006));
+              renderHeatmap3D();
+              return;
+            }
+            pick2DCell(ev, false);
+          });
+
+          window.addEventListener('pointerup', function () {
+            isDragging3D = false;
+          });
+        }
+
+        var l2Canvas = document.getElementById('l2-bars-canvas');
+        if (l2Canvas) {
+          l2Canvas.addEventListener('pointerdown', function (ev) {
+            var rect = l2Canvas.getBoundingClientRect();
+            var padL = 42;
+            var padR = 14;
+            var plotW = rect.width - padL - padR;
+            var relX = ev.clientX - rect.left - padL;
+            if (relX < 0 || relX > plotW) return;
+            var planeIdx = Math.max(0, Math.min(PLANE_COUNT - 1, Math.floor((relX / plotW) * PLANE_COUNT)));
+            window.syncPlaneFromSlider(planeIdx);
+          });
+        }
+
+        window.addEventListener('resize', function () {
+          updateDashboardUI();
+        });
+      }
+
+      function pick2DCell(ev, selectPlane) {
+        var hmCanvas = document.getElementById('heatmap-canvas');
+        if (!hmCanvas) return;
+        var rect = hmCanvas.getBoundingClientRect();
+        var padL = 44;
+        var padR = 14;
+        var padT = 20;
+        var padB = 26;
+        var plotW = rect.width - padL - padR;
+        var plotH = rect.height - padT - padB;
+        var rx = ev.clientX - rect.left - padL;
+        var ry = ev.clientY - rect.top - padT;
+        if (rx < 0 || rx > plotW || ry < 0 || ry > plotH) return;
+        var elem = Math.max(0, Math.min(PLANE_DIM - 1, Math.floor((rx / plotW) * PLANE_DIM)));
+        var plane = Math.max(0, Math.min(PLANE_COUNT - 1, Math.floor((ry / plotH) * PLANE_COUNT)));
+        hoverCell.plane = plane;
+        hoverCell.elem = elem;
+        if (selectPlane) {
+          var sPlane = document.getElementById('slider-plane');
+          var nPlane = document.getElementById('input-plane');
+          if (sPlane) sPlane.value = plane;
+          if (nPlane) nPlane.value = plane;
+          state.plane = plane;
+          updateDashboardUI();
+          saveAppState();
+        } else {
+          var analysis = analyzeTensor();
+          updateHeatmapInspector(analysis);
+          renderHeatmap2D(analysis);
+        }
+      }
+
+      async function bootstrap() {
+        setupCanvasInteractions();
+
+        if (window.notebookAppApi && typeof window.notebookAppApi.getAppState === 'function') {
+          try {
+            var saved = await window.notebookAppApi.getAppState();
+            if (saved && typeof saved === 'object') {
+              if (typeof saved.layer === 'number') state.layer = Math.max(0, Math.min(63, saved.layer));
+              if (typeof saved.plane === 'number') state.plane = Math.max(0, Math.min(63, saved.plane));
+              if (typeof saved.passes === 'number') state.passes = Math.max(1, Math.min(64, saved.passes));
+              if (saved.mode === 'flip90' || saved.mode === 'spin') state.mode = saved.mode;
+              if (typeof saved.useRMSNorm === 'boolean') state.useRMSNorm = saved.useRMSNorm;
+              if (typeof saved.scenario === 'string') state.scenario = saved.scenario;
+              if (saved.heatmapView === '2d' || saved.heatmapView === '3d') state.heatmapView = saved.heatmapView;
+            }
+          } catch (e) {
+            // Ignore state restore errors
+          }
+        }
+
+        // Synchronize controls with state
+        var sL = document.getElementById('slider-layer');
+        var nL = document.getElementById('input-layer');
+        var sP = document.getElementById('slider-plane');
+        var nP = document.getElementById('input-plane');
+        var sPa = document.getElementById('slider-passes');
+        var nPa = document.getElementById('input-passes');
+        var selScen = document.getElementById('select-scenario');
+        if (sL) sL.value = state.layer;
+        if (nL) nL.value = state.layer;
+        if (sP) sP.value = state.plane;
+        if (nP) nP.value = state.plane;
+        if (sPa) sPa.value = state.passes;
+        if (nPa) nPa.value = state.passes;
+        if (selScen) selScen.value = state.scenario;
+
+        var bSpin = document.getElementById('mode-spin');
+        var bFlip = document.getElementById('mode-flip');
+        if (bSpin) bSpin.classList.toggle('active', state.mode === 'spin');
+        if (bFlip) bFlip.classList.toggle('active', state.mode === 'flip90');
+
+        var bOn = document.getElementById('rms-on');
+        var bOff = document.getElementById('rms-off');
+        if (bOn) bOn.classList.toggle('active', state.useRMSNorm);
+        if (bOff) bOff.classList.toggle('active', !state.useRMSNorm);
+
+        var b2d = document.getElementById('view-2d-btn');
+        var b3d = document.getElementById('view-3d-btn');
+        var c3d = document.getElementById('controls-3d');
+        if (b2d) b2d.classList.toggle('active', state.heatmapView === '2d');
+        if (b3d) b3d.classList.toggle('active', state.heatmapView === '3d');
+        if (c3d) c3d.style.display = state.heatmapView === '3d' ? 'flex' : 'none';
+
+        hoverCell.plane = state.plane;
+        generateLayerReference(state.layer);
+        buildLocalFromReference();
+        appendLog('Inspektor inicijalizovan za Qwen3.8-27B (5120-D, 64 ravni × 80 elemenata).', 'ok');
+        updateDashboardUI();
+
+        if (window.notebookAppApi && typeof window.notebookAppApi.notifyAppReady === 'function') {
+          window.notebookAppApi.notifyAppReady();
+        }
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bootstrap);
+      } else {
+        bootstrap();
+      }
+    })();
+  </script>
+</body>
+</html>
