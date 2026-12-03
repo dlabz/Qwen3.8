@@ -1,0 +1,150 @@
+name: Publish Phase 4 SWAN BMP Models
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'phase-3.2/**'
+      - 'phase-4/**'
+      - '.github/workflows/convert-swan-bmp.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  convert-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Stage site
+        run: |
+          mkdir -p _site/phase-3.2 _site/phase-4
+          cp index.html _site/index.html
+          cp -R phase-3.2/. _site/phase-3.2/
+          cp -R phase-4/. _site/phase-4/
+
+      - name: Convert phase-3.2 SWAN files
+        run: |
+          python3 phase-4/model/convert_swan_to_bmp.py \
+            --input_dir phase-3.2 \
+            --output_dir _site/phase-4/model-bitmaps \
+            --width 5120
+
+      - name: Verify BMP integrity and SWAN payload parity
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import struct
+
+          source_dir = Path("phase-3.2")
+          output_dir = Path("_site/phase-4/model-bitmaps")
+          sources = sorted(source_dir.glob("*.swan"))
+          outputs = sorted(output_dir.glob("*.bmp"))
+
+          def output_name(source):
+              base_name = source.stem
+              clean_name = base_name.replace("layer_layers.", "layer_").replace(".,", "_").rstrip(".")
+              return f"{clean_name}.bmp"
+
+          expected_names = [output_name(source) for source in sources]
+          if not sources or len(set(expected_names)) != len(expected_names):
+              raise SystemExit("Missing SWAN inputs or output-name collision")
+          if {path.name for path in outputs} != set(expected_names):
+              raise SystemExit(f"Expected {len(sources)} BMP outputs, found {len(outputs)}")
+
+          for source in sources:
+              source_data = source.read_bytes()
+              payload_offset = 0
+              if source_data[:4] == b"SWAN":
+                  if len(source_data) < 8:
+                      raise SystemExit(f"Truncated SWAN header: {source.name}")
+                  payload_offset = 8 + struct.unpack_from("<I", source_data, 4)[0]
+              source_payload = source_data[payload_offset:]
+              if not source_payload or len(source_payload) % 4:
+                  raise SystemExit(f"Invalid float payload: {source.name}")
+
+              output = output_dir / output_name(source)
+              data = output.read_bytes()
+              pixel_offset = struct.unpack_from("<I", data, 10)[0]
+              file_size = struct.unpack_from("<I", data, 2)[0]
+              width = struct.unpack_from("<i", data, 18)[0]
+              height = abs(struct.unpack_from("<i", data, 22)[0])
+              bits_per_pixel = struct.unpack_from("<H", data, 28)[0]
+              payload = data[pixel_offset:]
+
+              if data[:2] != b"BM" or pixel_offset != 54 or file_size != len(data):
+                  raise SystemExit(f"Invalid BMP header: {output.name}")
+              if bits_per_pixel != 32 or len(payload) != width * height * 4:
+                  raise SystemExit(f"Invalid BMP texture dimensions: {output.name}")
+              if not payload.startswith(source_payload) or any(payload[len(source_payload):]):
+                  raise SystemExit(f"Float payload mismatch: {output.name}")
+
+          print(f"Validated {len(sources)} BMP textures against their SWAN payloads.")
+          PY
+
+      - name: Generate phase-4 model index
+        run: |
+          python3 - <<'PY'
+          from html import escape
+          from pathlib import Path
+          from urllib.parse import quote
+
+          phase4 = Path("_site/phase-4")
+          apps = sorted(path for path in phase4.glob("*.html") if path.name != "index.html")
+          models = sorted((phase4 / "model-bitmaps").glob("*.bmp"))
+
+          lines = [
+              "<!doctype html>",
+              '<html lang="en"><head><meta charset="utf-8">',
+              '<meta name="viewport" content="width=device-width, initial-scale=1">',
+              "<title>Phase 4 WebGPU demos and model bitmaps</title>",
+              "<style>body{font:16px system-ui;max-width:900px;margin:2rem auto;padding:0 1rem}"
+              "li{margin:.35rem 0}a{overflow-wrap:anywhere}</style></head><body>",
+              "<h1>Phase 4 WebGPU demos</h1><h2>Applications</h2><ul>",
+          ]
+          for app in apps:
+              href = escape(quote(app.name, safe=""), quote=True)
+              lines.append(f'<li><a href="{href}">{escape(app.name)}</a></li>')
+          lines.extend([f"</ul><h2>Model bitmaps ({len(models)})</h2><ul>"])
+          for model in models:
+              href = escape("model-bitmaps/" + quote(model.name, safe=""), quote=True)
+              lines.append(f'<li><a href="{href}">{escape(model.name)}</a></li>')
+          lines.extend(["</ul></body></html>"])
+          (phase4 / "index.html").write_text("\n".join(lines), encoding="utf-8")
+          PY
+
+      - name: Check Pages site size
+        run: |
+          site_bytes="$(du -sb _site | cut -f1)"
+          echo "Staged Pages site: ${site_bytes} bytes"
+          test "$site_bytes" -lt 1000000000
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

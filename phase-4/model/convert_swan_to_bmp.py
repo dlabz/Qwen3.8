@@ -60,6 +60,10 @@ def convert_swan_file(swan_path: str, output_bmp_path: str, target_width: int = 
         payload_offset = 8 + struct.unpack('<I', data[4:8])[0]
     
     float_bytes = data[payload_offset:]
+    if len(float_bytes) % 4 != 0:
+        print(f"[ERROR] Unaligned float payload in {swan_path}")
+        return False
+
     num_floats = len(float_bytes) // 4
     
     if num_floats == 0:
@@ -72,6 +76,9 @@ def convert_swan_file(swan_path: str, output_bmp_path: str, target_width: int = 
     else:
         width = target_width
         height = num_floats // target_width
+
+    expected_payload_size = width * height * 4
+    float_bytes += bytes(expected_payload_size - len(float_bytes))
 
     bmp_header = create_bmp_header(width, height, bits_per_pixel=32)
 
