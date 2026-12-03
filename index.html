@@ -104,7 +104,7 @@
                 </div>
                 <p class="note">
                     .swan fajlovi se učitavaju iz <code>./phase-3.2/</code> (isti origin na Pages).
-                    Parser prati SWAN.ksy (header_len + JSON catalog + f32 payload).
+                    Podržani su sirovi Float32 payload i opcioni 1-byte header sa JSON katalogom.
                 </p>
             </div>
 
@@ -148,37 +148,24 @@ import {
 
 const DIM = 5120;
 const NUM_PLANES = 64;
+const MODEL_LAYER_COUNT = 64;
 const SWAN_BASE = './phase-3.2/';
 
-const SWAN_FILES = [
-    { name: 'embed_tokens.swan', path: 'embed_tokens.swan' },
-    { name: 'layer_layers.0.,0.swan', path: 'layer_layers.0.%2C0.swan' },
-    { name: 'layer_layers.1.,1.swan', path: 'layer_layers.1.%2C1.swan' },
-    { name: 'layer_layers.2.,2.swan', path: 'layer_layers.2.%2C2.swan' },
-    { name: 'layer_layers.3.,3.swan', path: 'layer_layers.3.%2C3.swan' },
-    { name: 'layer_layers.4.,4.swan', path: 'layer_layers.4.%2C4.swan' },
-    { name: 'layer_layers.5.,5.swan', path: 'layer_layers.5.%2C5.swan' },
-    { name: 'layer_layers.6.,6.swan', path: 'layer_layers.6.%2C6.swan' },
-    { name: 'layer_layers.7.,7.swan', path: 'layer_layers.7.%2C7.swan' },
-    { name: 'layer_layers.8.,8.swan', path: 'layer_layers.8.%2C8.swan' },
-    { name: 'layer_layers.9.,9.swan', path: 'layer_layers.9.%2C9.swan' },
-    { name: 'layer_layers.10.,10.swan', path: 'layer_layers.10.%2C10.swan' },
-    { name: 'layer_layers.11.,11.swan', path: 'layer_layers.11.%2C11.swan' },
-    { name: 'layer_layers.12.,12.swan', path: 'layer_layers.12.%2C12.swan' },
-    { name: 'layer_layers.13.,13.swan', path: 'layer_layers.13.%2C13.swan' },
-    { name: 'layer_layers.14.,14.swan', path: 'layer_layers.14.%2C14.swan' },
-    { name: 'layer_layers.15.,15.swan', path: 'layer_layers.15.%2C15.swan' },
-    { name: 'layer_layers.16.,16.swan', path: 'layer_layers.16.%2C16.swan' },
-    { name: 'layer_layers.17.,17.swan', path: 'layer_layers.17.%2C17.swan' },
-    { name: 'layer_layers.18.,18.swan', path: 'layer_layers.18.%2C18.swan' },
-    { name: 'layer_layers.19.,19.swan', path: 'layer_layers.19.%2C19.swan' },
-    { name: 'layer_layers.20.,20.swan', path: 'layer_layers.20.%2C20.swan' },
-    { name: 'layer_layers.21.,21.swan', path: 'layer_layers.21.%2C21.swan' },
-    { name: 'layer_layers.22.,22.swan', path: 'layer_layers.22.%2C22.swan' },
-    { name: 'layer_layers.23.,23.swan', path: 'layer_layers.23.%2C23.swan' },
+function generateSwanFileList(totalLayers = 64) {
+    if (!Number.isInteger(totalLayers) || totalLayers < 1) {
+        throw new Error('Broj SWAN slojeva mora biti pozitivan ceo broj.');
+    }
 
-    { name: 'layer_layers.32.,32.swan', path: 'layer_layers.32.%2C32.swan' },
-];
+    const files = [{ name: 'embed_tokens.swan', path: 'embed_tokens.swan' }];
+    for (let i = 0; i < totalLayers; i++) {
+        const name = `layer_layers.${i}.,${i}.swan`;
+        files.push({ name, path: name });
+    }
+    files.push({ name: 'lm_head.swan', path: 'lm_head.swan' });
+    return files;
+}
+
+const SWAN_FILES = generateSwanFileList(MODEL_LAYER_COUNT);
 
 let engine = null;
 let planesPacked = null;
@@ -201,13 +188,13 @@ function setStatus(text, cls) {
 function parseSwan(arrayBuffer, fileName) {
     const view = new DataView(arrayBuffer);
     const size = arrayBuffer.byteLength;
-    if (size < 1) throw new Error('prazan fajl');
+    if (size < 4) throw new Error('SWAN fajl je prazan ili prekratak za Float32 payload.');
 
     const headerLen = view.getUint8(0);
     let catalog = null;
     let payloadOffset = 0;
 
-    if (headerLen > 0 && headerLen < size - 8) {
+    if (headerLen > 0 && 1 + headerLen < size) {
         try {
             const jsonBytes = new Uint8Array(arrayBuffer, 1, headerLen);
             const jsonText = new TextDecoder().decode(jsonBytes);
@@ -222,9 +209,19 @@ function parseSwan(arrayBuffer, fileName) {
         catalog = { _parseNote: 'raw Float32 payload (no catalog)' };
     }
 
-    const rem = (size - payloadOffset) % 4;
-    const floatBytes = size - payloadOffset - rem;
-    const floats = new Float32Array(arrayBuffer, payloadOffset, floatBytes / 4);
+    const floatBytes = size - payloadOffset;
+    if (floatBytes % Float32Array.BYTES_PER_ELEMENT !== 0) {
+        throw new Error(`Float32 payload nije poravnat za ${fileName}.`);
+    }
+    const floatCount = floatBytes / Float32Array.BYTES_PER_ELEMENT;
+    let floats;
+    if (payloadOffset % Float32Array.BYTES_PER_ELEMENT === 0) {
+        floats = new Float32Array(arrayBuffer, payloadOffset, floatCount);
+    } else {
+        const alignedBytes = new Uint8Array(floatBytes);
+        alignedBytes.set(new Uint8Array(arrayBuffer, payloadOffset, floatBytes));
+        floats = new Float32Array(alignedBytes.buffer);
+    }
 
     return {
         fileName,
@@ -278,51 +275,111 @@ window.initEngine = async function () {
 };
 
 window.loadSwanFiles = async function () {
-    document.getElementById('btnSwan').disabled = true;
-    setStatus('Učitavam .swan…', 'status-run');
+    const btnSwan = document.getElementById('btnSwan');
+    btnSwan.disabled = true;
+    setStatus(`Učitavam ${SWAN_FILES.length} .swan fajlova…`, 'status-run');
     const list = document.getElementById('swanList');
     list.innerHTML = '';
     swanData = {};
 
-    for (const f of SWAN_FILES) {
-        const url = SWAN_BASE + f.path;
-        log(`⬇️ ${f.name} …`);
-        try {
-            const resp = await fetch(url);
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            const buf = await resp.arrayBuffer();
-            const parsed = parseSwan(buf, f.name);
-            swanData[f.name] = parsed;
-
-            const mb = (parsed.byteLength / (1024 * 1024)).toFixed(2);
-            const catHint = parsed.catalog && !parsed.catalog._parseNote
-                ? `catalog keys: ${Object.keys(parsed.catalog).slice(0, 6).join(', ')}`
-                : (parsed.catalog?._parseNote || 'raw');
-
-            list.innerHTML += `<li class="ok">✅ <b>${f.name}</b> — ${mb} MB · ${parsed.floatCount.toLocaleString()} f32 · ${catHint}</li>`;
-            log(`✅ ${f.name}: ${mb} MB, ${parsed.floatCount} floats, header=${parsed.headerLen}`);
-        } catch (e) {
-            list.innerHTML += `<li class="err">❌ ${f.name}: ${e.message}</li>`;
-            log(`❌ ${f.name}: ${e.message}`);
-        }
+    const listItems = new Map();
+    for (const file of SWAN_FILES) {
+        const item = document.createElement('li');
+        item.textContent = `⏳ ${file.name} — čeka se`;
+        list.appendChild(item);
+        listItems.set(file.name, item);
     }
 
-    const first = Object.values(swanData).find(s => s.floats && s.floats.length > 100);
-    if (first && currentState) {
-        const n = Math.min(128, first.floats.length);
-        for (let i = 0; i < n; i++) {
-            currentState[i % DIM] = first.floats[i];
+    let seedValues = null;
+    async function fetchSingleSwan(file) {
+        const item = listItems.get(file.name);
+        const urls = [...new Set([
+            SWAN_BASE + file.path,
+            SWAN_BASE + encodeURIComponent(file.name)
+        ])];
+        let lastError = new Error('Preuzimanje nije uspelo.');
+
+        for (const url of urls) {
+            try {
+                log(`⬇️ ${file.name} …`);
+                const response = await fetch(url);
+                if (!response.ok) {
+                    lastError = new Error(`HTTP ${response.status}`);
+                    continue;
+                }
+
+                const buffer = await response.arrayBuffer();
+                const parsed = parseSwan(buffer, file.name);
+                if (parsed.floatCount === 0) throw new Error('Nema Float32 vrednosti.');
+
+                const mb = (parsed.byteLength / (1024 * 1024)).toFixed(2);
+                const catHint = parsed.catalog && !parsed.catalog._parseNote
+                    ? `catalog keys: ${Object.keys(parsed.catalog).slice(0, 6).join(', ')}`
+                    : (parsed.catalog?._parseNote || 'raw Float32');
+                swanData[file.name] = {
+                    fileName: parsed.fileName,
+                    catalog: parsed.catalog,
+                    byteLength: parsed.byteLength,
+                    floatCount: parsed.floatCount,
+                    payloadOffset: parsed.payloadOffset,
+                    headerLen: parsed.headerLen
+                };
+                if (file.name === 'embed_tokens.swan') {
+                    seedValues = parsed.floats.subarray(0, Math.min(128, parsed.floatCount)).slice();
+                }
+
+                item.className = 'ok';
+                item.textContent = `✅ ${file.name} — ${mb} MB · ${parsed.floatCount.toLocaleString()} f32 · ${catHint}`;
+                log(`✅ ${file.name}: ${mb} MB, ${parsed.floatCount} floats, header=${parsed.headerLen}`);
+                return true;
+            } catch (error) {
+                lastError = error instanceof Error ? error : new Error(String(error));
+            }
         }
-        const norm = computeNorm(currentState);
-        if (norm > 1e-8) {
-            for (let i = 0; i < DIM; i++) currentState[i] /= norm;
-        }
-        document.getElementById('mNormBefore').textContent = computeNorm(currentState).toFixed(8);
-        log(`State seed-ovan sa ${n} koeficijenata iz ${first.fileName} (pa re-normalizovan).`);
+
+        item.className = 'err';
+        item.textContent = `❌ ${file.name}: ${lastError.message}`;
+        log(`❌ ${file.name}: ${lastError.message}`);
+        return false;
     }
 
-    setStatus('Spremno', 'status-ready');
-    document.getElementById('btnSwan').disabled = false;
+    let completed = 0;
+    let loaded = 0;
+    const batchSize = 4;
+    try {
+        log(`Započinjem učitavanje ${SWAN_FILES.length} fajlova u grupama do ${batchSize}…`);
+        for (let i = 0; i < SWAN_FILES.length; i += batchSize) {
+            const batch = SWAN_FILES.slice(i, i + batchSize);
+            const results = await Promise.all(batch.map(fetchSingleSwan));
+            loaded += results.filter(Boolean).length;
+            completed += batch.length;
+            setStatus(`Učitano ${completed}/${SWAN_FILES.length} · uspešno ${loaded}`, 'status-run');
+        }
+
+        if (seedValues && currentState) {
+            for (let i = 0; i < seedValues.length; i++) currentState[i] = seedValues[i];
+            const norm = computeNorm(currentState);
+            if (norm > 1e-8) {
+                for (let i = 0; i < DIM; i++) currentState[i] /= norm;
+            }
+            document.getElementById('mNormBefore').textContent = computeNorm(currentState).toFixed(8);
+            log(`State seed-ovan sa ${seedValues.length} koeficijenata iz embed_tokens.swan (pa re-normalizovan).`);
+        } else {
+            log('⚠️ embed_tokens.swan nije uspešno učitan; stanje nije seed-ovano.');
+        }
+
+        const failed = SWAN_FILES.length - loaded;
+        setStatus(
+            failed === 0 ? `Učitano ${loaded}/${SWAN_FILES.length} .swan fajlova` : `Učitano ${loaded}/${SWAN_FILES.length}; grešaka ${failed}`,
+            failed === 0 ? 'status-ready' : 'status-err'
+        );
+        log(failed === 0 ? 'Svi SWAN fajlovi su učitani.' : `Učitavanje nepotpuno: ${failed} fajlova nije učitano.`);
+    } catch (error) {
+        setStatus('Greška pri učitavanju .swan fajlova', 'status-err');
+        log(`❌ Greška pri učitavanju: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+        btnSwan.disabled = false;
+    }
 };
 
 window.runBenchmark = async function () {
