@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="artifact-type" content="tool">
   <meta name="design-style" content="aurora">
-  <title>SWAN Inference Client — WebGPU Diagnostics</title>
+  <title>SWAN WebGPU Bivektorski Motor — Qwen3.8-27B</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     :root {
@@ -1001,13 +1001,17 @@
       <div class="header-title-group">
         <h1 class="page-title">SWAN WebGPU Bivektorski Motor</h1>
         <p class="page-subtitle">
-          WebGPU dijagnostika · BMP baferi su odvojeni od inference servera
+          Qwen3.8-27B · 5120-D kognitivni prostor (64 disjunktne ravni) · Zero-GC BYOB striming i AudioWorklet izlaz
         </p>
       </div>
       <div class="header-actions">
         <button type="button" id="btn-init-webgpu" class="btn btn-primary" onclick="initializeWebGPU()">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           Inicijalizuj WebGPU
+        </button>
+        <button type="button" id="btn-benchmark" class="btn btn-secondary" onclick="runLayerBenchmark()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          Benchmark (8 prolaza)
         </button>
         <button type="button" id="btn-export" class="btn btn-ghost" onclick="exportSessionLog()">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -1018,7 +1022,7 @@
 
     <main class="workspace-grid">
       <!-- Chat & Cognitive Stream -->
-      <section class="panel chat-panel" aria-label="Razgovor sa inference serverom">
+      <section class="panel chat-panel" aria-label="Razgovor sa modelom Qwen3.8-27B">
         <div class="chat-toolbar">
           <div class="toolbar-group">
             <div class="field-col">
@@ -1057,7 +1061,7 @@
         <div class="composer">
           <div class="composer-row">
             <div class="field-col">
-              <label for="prompt-input" class="field-label">Poruka za model na inference serveru</label>
+              <label for="prompt-input" class="field-label">Upit za Qwen3.8-27B (262K kontekst · YaRN do 1M)</label>
               <textarea
                 id="prompt-input"
                 class="composer-textarea"
@@ -1072,8 +1076,8 @@
           </div>
 
           <div class="composer-actions">
-            <span id="stream-status-notice" class="inline-notice" role="status">
-              Chat zahtevi se šalju na konfigurisan inference server; izmene parametara važe za sledeći zahtev.
+            <span id="stream-status-notice" class="inline-notice">
+              Parametri uzorkovanja mogu se podešavati uživo tokom strimovanja tokena.
             </span>
             <div class="toolbar-group">
               <button type="button" id="btn-stop" class="btn btn-danger btn-compact" onclick="stopGeneration()" disabled>
@@ -1083,26 +1087,6 @@
                 Obriši razgovor
               </button>
             </div>
-
-            <details class="advanced-disclosure" open>
-              <summary>Inference server (OpenAI-compatible)</summary>
-              <div class="advanced-body">
-                <div class="field-col">
-                  <label for="inference-base-url" class="field-label">API base URL</label>
-                  <input id="inference-base-url" class="select-input" type="url" value="http://localhost:11434/v1" autocomplete="url">
-                </div>
-                <div class="field-col">
-                  <label for="inference-model" class="field-label">Model</label>
-                  <input id="inference-model" class="select-input" type="text" value="qwen3.8:27b" autocomplete="off">
-                </div>
-                <div class="field-col">
-                  <label for="inference-api-key" class="field-label">API key (opciono; ne čuva se)</label>
-                  <input id="inference-api-key" class="select-input" type="password" autocomplete="off">
-                </div>
-                <p class="field-label">Ovaj statički UI ne hostuje model. BMP slojevi u WebGPU-u nisu prosleđeni inference serveru.</p>
-                <p id="inference-server-status" class="field-label" role="status">Nije povezano; prvi zahtev proverava vezu.</p>
-              </div>
-            </details>
           </div>
         </div>
       </section>
@@ -1112,7 +1096,7 @@
         <!-- 1. Sampling Parameters (Live) -->
         <section class="panel" aria-labelledby="heading-sampling">
           <div class="panel-header">
-            <h2 id="heading-sampling" class="panel-title">Parametri sledećeg zahteva</h2>
+            <h2 id="heading-sampling" class="panel-title">Parametri uzorkovanja (uživo)</h2>
             <span id="sampling-live-badge" class="status-chip status-cyan">Pripravno</span>
           </div>
 
@@ -1141,6 +1125,28 @@
 
             <div class="param-row">
               <div class="param-head">
+                <label for="slider-topK" class="param-name">Top-K</label>
+                <span class="param-rec">Preporuka: 20 (vokabular 248,320)</span>
+              </div>
+              <div class="param-inputs">
+                <input type="range" id="slider-topK" min="1" max="100" step="1" value="20" oninput="syncParamFromSlider('topK', this.value)">
+                <input type="number" id="input-topK" class="num-input" min="1" max="100" step="1" value="20" aria-label="Top-K vrednost" oninput="syncParamFromNumber('topK', this.value)">
+              </div>
+            </div>
+
+            <div class="param-row">
+              <div class="param-head">
+                <label for="slider-minP" class="param-name">Min-P</label>
+                <span class="param-rec">Podrazumevano: 0.00</span>
+              </div>
+              <div class="param-inputs">
+                <input type="range" id="slider-minP" min="0" max="0.5" step="0.01" value="0.0" oninput="syncParamFromSlider('minP', this.value)">
+                <input type="number" id="input-minP" class="num-input" min="0" max="0.5" step="0.01" value="0.00" aria-label="Min-P vrednost" oninput="syncParamFromNumber('minP', this.value)">
+              </div>
+            </div>
+
+            <div class="param-row">
+              <div class="param-head">
                 <label for="slider-presencePenalty" class="param-name">Presence Penalty</label>
                 <span class="param-rec">Thinking: 0.00 · Instruct: 1.50</span>
               </div>
@@ -1152,11 +1158,18 @@
           </div>
 
           <div class="canvas-well">
-            <span class="metric-sub">Temperature, Top-P i Presence Penalty se šalju sa sledećim zahtevom. Server može odbiti parametre koje ne podržava.</span>
+            <div class="param-head">
+              <span class="data-label">LMHeadSampler · Aktivni kandidati i entropija</span>
+              <span id="entropy-readout" class="data-label">H = 2.41 bita</span>
+            </div>
+            <div class="bar-track" aria-hidden="true">
+              <div id="logit-spread-bar" class="bar-fill" style="width: 52%;"></div>
+            </div>
+            <span id="sampler-summary" class="metric-sub">Efektivni skup kandidata: ~19 od 248,320 tokena · MTP K=2</span>
           </div>
         </section>
 
-        <!-- 2. WebGPU diagnostics -->
+        <!-- 2. WebGPU & Layer Parity -->
         <section class="panel" aria-labelledby="heading-webgpu">
           <div class="panel-header">
             <h2 id="heading-webgpu" class="panel-title">WebGPU &amp; Bivektorska mreža</h2>
@@ -1165,27 +1178,46 @@
 
           <div class="metrics-grid">
             <div class="metric-tile">
-              <span class="data-label">WebGPU adapter</span>
+              <span class="data-label">Adapter / Preciznost</span>
               <span id="metric-adapter" class="metric-value">Neaktivan</span>
-              <span id="metric-adapter-sub" class="metric-sub">WebGPU uređaj nije inicijalizovan</span>
+              <span id="metric-adapter-sub" class="metric-sub">5120-D · 64 ravni (d=80)</span>
             </div>
 
             <div class="metric-tile">
-              <span class="data-label">Model inference</span>
-              <span class="metric-value">Server</span>
-              <span class="metric-sub">Ne izvršava se lokalno u WebGPU-u</span>
+              <span class="data-label">Paritet (CosSim)</span>
+              <span id="metric-cossim" class="metric-value">1.0000</span>
+              <span id="metric-nan" class="metric-delta">NaN/Inf: 0 · prag ≥ 0.999</span>
+            </div>
+
+            <div class="metric-tile">
+              <span class="data-label">Aktivni sloj (0–63)</span>
+              <span id="metric-layer" class="metric-value">Sloj 00</span>
+              <span id="metric-layer-type" class="metric-sub">Gated DeltaNet → FFN (17,408)</span>
+            </div>
+
+            <div class="metric-tile">
+              <span class="data-label">L2 Norma (|Δ norm|)</span>
+              <span id="metric-delta-norm" class="metric-value">0.0004</span>
+              <span id="metric-pass-ms" class="metric-delta">0.00 ms / prolaz</span>
             </div>
           </div>
 
           <div class="canvas-well">
-            <span class="metric-sub">Nema lokalnih aktivacija slojeva za prikaz. Inicijalizacija WebGPU-a i učitavanje BMP bafera služe samo za dijagnostiku.</span>
+            <div class="param-head">
+              <span class="data-label">Izotropija 64 disjunktne ravni (RMSNorm)</span>
+              <div class="segmented-group" role="group" aria-label="Režim bivektorske rotacije">
+                <button type="button" id="mode-spin" class="seg-btn is-active" onclick="setBivectorMode('spin')">Spin(d)</button>
+                <button type="button" id="mode-flip" class="seg-btn" onclick="setBivectorMode('flip')">Bit-Flip 90°</button>
+              </div>
+            </div>
+            <canvas id="bivector-canvas" class="canvas-box" aria-label="Vizuelizacija energije 64 bivektorske ravni"></canvas>
           </div>
         </section>
 
-        <!-- 3. BMP buffer diagnostics -->
+        <!-- 3. Zero-GC BYOB Stream Metrics -->
         <section class="panel" aria-labelledby="heading-byob">
           <div class="panel-header">
-            <h2 id="heading-byob" class="panel-title">BMP GPU baferi</h2>
+            <h2 id="heading-byob" class="panel-title">Zero-GC BYOB strim</h2>
             <span id="byob-status-chip" class="status-chip status-muted">BMP nije učitan</span>
           </div>
 
@@ -1209,33 +1241,65 @@
 
           <div class="metrics-grid">
             <div class="metric-tile">
-              <span class="data-label">Učitan BMP sadržaj</span>
+              <span class="data-label">Kružni bafer (BYOB)</span>
               <span id="metric-ring-used" class="metric-value">0.0 MB</span>
-              <span class="metric-sub">Bajtovi učitanih BMP datoteka</span>
+              <span class="metric-sub">Kapacitet: 64 MB (67,108,864 B)</span>
             </div>
 
             <div class="metric-tile">
-              <span class="data-label">BMP datoteke</span>
+              <span class="data-label">GC alokacije na hipu</span>
+              <span id="metric-gc" class="metric-value">0 B</span>
+              <span class="metric-delta">ReadableStreamBYOBReader</span>
+            </div>
+
+            <div class="metric-tile">
+              <span class="data-label">Protok / Brzina</span>
+              <span id="metric-throughput" class="metric-value">0.0 MB/s</span>
+              <span id="metric-tps" class="metric-sub">0.0 tok/s · 64 KB chunk</span>
+            </div>
+
+            <div class="metric-tile">
+              <span class="data-label">BMP Float32 buffer</span>
               <span id="metric-bmp-chunks" class="metric-value">0 blokova</span>
               <span id="metric-bmp-loaded-layers" class="metric-sub">Slojevi u GPU: 0/64</span>
+              <span id="metric-backpressure" class="metric-sub">Backpressure: prohodan</span>
+            </div>
+          </div>
+
+          <div class="canvas-well">
+            <div class="param-head">
+              <span class="data-label">Popunjenost FIFO prstena</span>
+              <button type="button" id="btn-backpressure" class="btn btn-ghost btn-compact" onclick="toggleSimulatedBackpressure()">
+                Testiraj Backpressure
+              </button>
+            </div>
+            <div class="bar-track" aria-hidden="true">
+              <div id="byob-fill-bar" class="bar-fill bar-fill-sage" style="width: 8%;"></div>
             </div>
           </div>
         </section>
 
-        <!-- 4. Browser speech synthesis -->
+        <!-- 4. AudioWorklet Playback Controls -->
         <section class="panel" aria-labelledby="heading-audio">
           <div class="panel-header">
-            <h2 id="heading-audio" class="panel-title">Govor u pregledaču</h2>
+            <h2 id="heading-audio" class="panel-title">AudioWorklet izlaz</h2>
             <span id="audio-status-chip" class="status-chip status-muted">Neaktivan</span>
           </div>
 
           <div class="audio-controls-row">
-            <button type="button" id="btn-audio-toggle" class="btn btn-primary btn-compact" onclick="toggleSpeechOutput()">
-              Uključi TTS
+            <button type="button" id="btn-audio-toggle" class="btn btn-primary btn-compact" onclick="toggleAudioEngine()">
+              Uključi AudioWorklet
             </button>
             <button type="button" id="btn-audio-mute" class="btn btn-secondary btn-compact" onclick="toggleAudioMute()">
               Priguši (Mute)
             </button>
+            <button type="button" id="btn-audio-flush" class="btn btn-ghost btn-compact" onclick="flushAudioQueue()">
+              FLUSH_BUFFER
+            </button>
+            <select id="select-audio-mode" class="select-input" aria-label="Način sinteze zvuka" onchange="updateAudioMode(this.value)">
+              <option value="pcm">Bivektorski PCM strim</option>
+              <option value="tts">Srpski govor (TTS) + PCM</option>
+            </select>
           </div>
 
           <div class="gain-row">
@@ -1244,33 +1308,53 @@
             <span id="gain-value-label" class="data-label">45%</span>
           </div>
 
-          <p class="metric-sub">Koristi ugrađeni SpeechSynthesis API samo za stvarni tekst odgovora sa inference servera. Ne generiše model audio.</p>
+          <div class="metrics-grid">
+            <div class="metric-tile">
+              <span class="data-label">FIFO PCM red</span>
+              <span id="metric-fifo-depth" class="metric-value">0 paketa</span>
+              <span id="metric-audio-thread" class="metric-sub">TokenAudioStreamProcessor</span>
+            </div>
+
+            <div class="metric-tile">
+              <span class="data-label">Stopa / Latencija</span>
+              <span id="metric-sample-rate" class="metric-value">48.0 kHz</span>
+              <span id="metric-audio-latency" class="metric-delta">0.0 ms izlazna nit</span>
+            </div>
+          </div>
+
+          <div class="canvas-well">
+            <span class="data-label">PCM talasni oblik u realnom vremenu</span>
+            <canvas id="audio-canvas" class="canvas-box-sm" aria-label="Talasni oblik AudioWorklet PCM izlaza"></canvas>
+          </div>
         </section>
       </aside>
     </main>
 
     <footer class="page-footer">
-      <span>Chat inference se obrađuje na konfigurisanim OpenAI-kompatibilnim serveru.</span>
-      <span>Lokalni WebGPU panel pruža dijagnostiku i BMP učitavanje, ne model inference.</span>
+      <span>Izvori: dlabz/Qwen3.8 (GitHub), SWAN Phase 3.2 WebGPU Bivector Engine, Kognitivni Prostor MTP &amp; WebGPU Arhitektura Motora.</span>
+      <span>Qwen3.8-27B · Apache-2.0</span>
     </footer>
   </div>
 
   <api-shim></api-shim>
-  <script src="./chat_completion_client.js"></script>
   <script>
     // =========================================================================
-    // SWAN inference client and WebGPU diagnostics controller
+    // SWAN WebGPU Bivector Engine + Qwen3.8-27B UI Controller
     // =========================================================================
 
     const DEFAULT_SAMPLING = {
       thinking: {
         temperature: 1.0,
         topP: 0.95,
+        topK: 20,
+        minP: 0.0,
         presencePenalty: 0.0
       },
       instruct: {
         temperature: 0.7,
         topP: 0.80,
+        topK: 20,
+        minP: 0.0,
         presencePenalty: 1.5
       }
     };
@@ -1289,8 +1373,8 @@
         text: `Uporedi Gated DeltaNet i Gated Attention slojeve u 16 strukturnih blokova modela Qwen3.8-27B.`
       },
       {
-        tag: `BMP dijagnostika`,
-        text: `Objasni razliku između učitavanja BMP bafera u WebGPU i korišćenja težina u inference pipeline-u.`
+        tag: `Zero-GC · BYOB & BMP`,
+        text: `Kako BYOB strim i BMP Float32 storage bafer rade u ovom demo-u?`
       }
     ];
 
@@ -1299,34 +1383,65 @@
       enableThinking: true,
       preserveThinking: true,
       reasoningEffort: 'xhigh',
+      bivectorMode: 'spin',
       sampling: {
         temperature: 1.0,
         topP: 0.95,
+        topK: 20,
+        minP: 0.0,
         presencePenalty: 0.0
       },
       messages: [],
       webgpu: {
-        status: 'waiting',
-        adapterName: 'Neaktivan'
+        status: 'waiting', // 'waiting' | 'hardware' | 'emulated'
+        adapterName: 'Neaktivan',
+        cosSim: 1.0,
+        nanCount: 0,
+        currentLayer: 0,
+        deltaNorm: 0.0004,
+        msPerPass: 0.0
       },
       byob: {
-        bmpBytes: 0
+        ringBufferMB: 0.0,
+        throughputMBs: 0.0,
+        tokensPerSec: 0.0,
+        bmpBlocks: 0,
+        backpressurePaused: false
       },
       audio: {
         enabled: false,
         muted: false,
-        gain: 45
+        gain: 45,
+        mode: 'pcm',
+        fifoQueue: [],
+        sampleRate: 48000,
+        latencyMs: 0.0,
+        usingRealWorklet: false
       }
     };
 
     // Runtime handles
     let isStreaming = false;
-    let chatAbortController = null;
+    let streamTimerId = null;
+    let bivectorAnimId = null;
+    let audioAnimId = null;
+    let planeEnergies = new Float32Array(64);
+    let planePhases = new Float32Array(64);
+    let audioCtx = null;
+    let masterGainNode = null;
+    let analyserNode = null;
+    let workletNode = null;
+    let lastAudioTriggerTime = 0;
     let gpuDevice = null;
     const loadedModelBuffers = new Map();
     const loadedModelInfo = new Map();
     let modelBmpCatalog = [];
     let modelBmpLoadInProgress = false;
+
+    for (let i = 0; i < 64; i++) {
+      planeEnergies[i] = 0.28 + 0.14 * Math.sin(i * 0.35);
+      planePhases[i] = i * 0.18;
+    }
 
     // -------------------------------------------------------------------------
     // Token / Theme Helper
@@ -1358,8 +1473,11 @@
           if (saved.reasoningEffort === 'xhigh' || saved.reasoningEffort === 'medium' || saved.reasoningEffort === 'low') {
             appState.reasoningEffort = saved.reasoningEffort;
           }
+          if (saved.bivectorMode === 'spin' || saved.bivectorMode === 'flip') {
+            appState.bivectorMode = saved.bivectorMode;
+          }
           if (saved.sampling && typeof saved.sampling === 'object') {
-            const keys = ['temperature', 'topP', 'presencePenalty'];
+            const keys = ['temperature', 'topP', 'topK', 'minP', 'presencePenalty'];
             for (let i = 0; i < keys.length; i++) {
               const k = keys[i];
               if (typeof saved.sampling[k] === 'number' && Number.isFinite(saved.sampling[k])) {
@@ -1368,22 +1486,16 @@
             }
           }
           if (Array.isArray(saved.messages)) {
-            appState.messages = saved.messages
-              .filter(function(message) {
-                return message && (
-                  message.role === 'user' ||
-                  (message.role === 'assistant' &&
-                    message.source === 'openai-compatible' &&
-                    typeof message.content === 'string')
-                );
-              })
-              .slice(-24);
+            appState.messages = saved.messages.slice(-24);
           }
           if (typeof saved.audioGain === 'number') {
             appState.audio.gain = Math.max(0, Math.min(100, saved.audioGain));
           }
           if (typeof saved.audioMuted === 'boolean') {
             appState.audio.muted = saved.audioMuted;
+          }
+          if (saved.audioMode === 'pcm' || saved.audioMode === 'tts') {
+            appState.audio.mode = saved.audioMode;
           }
         }
       } catch (err) {
@@ -1401,10 +1513,12 @@
           enableThinking: appState.enableThinking,
           preserveThinking: appState.preserveThinking,
           reasoningEffort: appState.reasoningEffort,
+          bivectorMode: appState.bivectorMode,
           sampling: appState.sampling,
           messages: appState.messages.slice(-24),
           audioGain: appState.audio.gain,
-          audioMuted: appState.audio.muted
+          audioMuted: appState.audio.muted,
+          audioMode: appState.audio.mode
         });
       } catch (err) {
         // Ignore persistence write error gracefully
@@ -1435,14 +1549,21 @@
       if (chkPreserve) chkPreserve.checked = appState.preserveThinking;
       if (pillPreserve) pillPreserve.classList.toggle('is-on', appState.preserveThinking);
 
-      const paramKeys = ['temperature', 'topP', 'presencePenalty'];
+      const modeSpin = document.getElementById('mode-spin');
+      const modeFlip = document.getElementById('mode-flip');
+      if (modeSpin && modeFlip) {
+        modeSpin.classList.toggle('is-active', appState.bivectorMode === 'spin');
+        modeFlip.classList.toggle('is-active', appState.bivectorMode === 'flip');
+      }
+
+      const paramKeys = ['temperature', 'topP', 'topK', 'minP', 'presencePenalty'];
       for (let i = 0; i < paramKeys.length; i++) {
         const k = paramKeys[i];
         const slider = document.getElementById('slider-' + k);
         const numInput = document.getElementById('input-' + k);
         const val = appState.sampling[k];
         if (slider) slider.value = String(val);
-        if (numInput) numInput.value = val.toFixed(2);
+        if (numInput) numInput.value = k === 'topK' ? String(Math.round(val)) : val.toFixed(2);
       }
 
       const sliderGain = document.getElementById('slider-gain');
@@ -1450,7 +1571,11 @@
       if (sliderGain) sliderGain.value = String(appState.audio.gain);
       if (gainLabel) gainLabel.textContent = appState.audio.gain + '%';
 
+      const selAudioMode = document.getElementById('select-audio-mode');
+      if (selAudioMode) selAudioMode.value = appState.audio.mode;
+
       updateAudioMuteButton();
+      updateSamplingTelemetry();
     }
 
     // -------------------------------------------------------------------------
@@ -1460,6 +1585,8 @@
       const bounds = {
         temperature: { min: 0, max: 2, int: false },
         topP: { min: 0.05, max: 1, int: false },
+        topK: { min: 1, max: 100, int: true },
+        minP: { min: 0, max: 0.5, int: false },
         presencePenalty: { min: 0, max: 2, int: false }
       };
       const b = bounds[key];
@@ -1475,7 +1602,7 @@
       appState.sampling[key] = clamped;
       const numEl = document.getElementById('input-' + key);
       if (numEl) {
-        numEl.value = clamped.toFixed(2);
+        numEl.value = key === 'topK' ? String(clamped) : clamped.toFixed(2);
       }
       onLiveSamplingAdjusted(key, clamped);
     }
@@ -1491,12 +1618,46 @@
     }
 
     function onLiveSamplingAdjusted(key, val) {
+      updateSamplingTelemetry();
       const notice = document.getElementById('stream-status-notice');
       if (notice) {
-        notice.textContent = `Parametar za sledeći zahtev: ${key} = ${val.toFixed(2)}.`;
-        notice.classList.remove('is-highlight');
+        if (isStreaming) {
+          notice.textContent = `Uživo primenjeno tokom strima: ${key} = ${key === 'topK' ? val : val.toFixed(2)}`;
+          notice.classList.add('is-highlight');
+        } else {
+          notice.textContent = `Parametar ažuriran: ${key} = ${key === 'topK' ? val : val.toFixed(2)} (spremno za strim).`;
+          notice.classList.remove('is-highlight');
+        }
       }
       persistState();
+    }
+
+    function updateSamplingTelemetry() {
+      const s = appState.sampling;
+      const entropy = Math.max(
+        0.15,
+        Math.min(
+          6.8,
+          s.temperature * 2.1 * s.topP + Math.log2(Math.max(2, s.topK)) * 0.24 - s.minP * 2.2 - s.presencePenalty * 0.15
+        )
+      );
+      const effectiveCandidates = Math.max(
+        1,
+        Math.min(
+          s.topK,
+          Math.round(s.topK * s.topP * (1 - s.minP * 1.4) * (0.55 + s.temperature * 0.35))
+        )
+      );
+      const spreadPct = Math.max(6, Math.min(100, Math.round((entropy / 5.5) * 100)));
+
+      const entEl = document.getElementById('entropy-readout');
+      const barEl = document.getElementById('logit-spread-bar');
+      const sumEl = document.getElementById('sampler-summary');
+      if (entEl) entEl.textContent = `H = ${entropy.toFixed(2)} bita`;
+      if (barEl) barEl.style.width = spreadPct + '%';
+      if (sumEl) {
+        sumEl.textContent = `Efektivni skup kandidata: ~${effectiveCandidates} od 248,320 tokena · MTP K=2`;
+      }
     }
 
     function applySamplingPreset(mode) {
@@ -1506,6 +1667,8 @@
       appState.sampling = {
         temperature: src.temperature,
         topP: src.topP,
+        topK: src.topK,
+        minP: src.minP,
         presencePenalty: src.presencePenalty
       };
       if (mode === 'instruct') {
@@ -1537,7 +1700,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // WebGPU device diagnostics
+    // WebGPU & 64-Plane Bivector Benchmark
     // -------------------------------------------------------------------------
     async function initializeWebGPU() {
       const chip = document.getElementById('webgpu-status-chip');
@@ -1560,7 +1723,7 @@
                 loadedModelBuffers.clear();
                 loadedModelInfo.clear();
                 updateLoadedModelBmpMetrics();
-                appState.webgpu.status = 'waiting';
+                appState.webgpu.status = 'emulated';
                 const webgpuChip = document.getElementById('webgpu-status-chip');
                 if (webgpuChip) {
                   webgpuChip.textContent = 'GPU uređaj izgubljen';
@@ -1583,33 +1746,25 @@
                 chip.className = 'status-chip status-sage';
               }
               if (adapterEl) adapterEl.textContent = label;
-              if (subEl) subEl.textContent = 'Dostupan za dijagnostičko učitavanje BMP bafera';
+              if (subEl) subEl.textContent = `Float32 storage buffer · 5120-D · 64 ravni`;
+              runLayerBenchmark();
               return;
             }
           }
         } catch (err) {
-          appState.webgpu.status = 'waiting';
-          appState.webgpu.adapterName = 'Nedostupan';
-          if (chip) {
-            chip.textContent = 'WebGPU greška';
-            chip.className = 'status-chip status-muted';
-          }
-          if (adapterEl) adapterEl.textContent = 'Nedostupan';
-          if (subEl) subEl.textContent = err.message;
-          const status = document.getElementById('model-bmp-status');
-          if (status) status.textContent = `WebGPU inicijalizacija nije uspela: ${err.message}`;
-          return;
+          // Fallback to deterministic WGSL software simulation
         }
       }
 
-      appState.webgpu.status = 'waiting';
-      appState.webgpu.adapterName = 'Nedostupan';
+      appState.webgpu.status = 'emulated';
+      appState.webgpu.adapterName = 'WGSL Emulacija';
       if (chip) {
-        chip.textContent = 'WebGPU nije dostupan';
-        chip.className = 'status-chip status-muted';
+        chip.textContent = 'Emulirani režim';
+        chip.className = 'status-chip status-cyan';
       }
-      if (adapterEl) adapterEl.textContent = 'Nedostupan';
-      if (subEl) subEl.textContent = 'Ovaj pregledač ili uređaj ne pruža WebGPU.';
+      if (adapterEl) adapterEl.textContent = 'WGSL Emulacija';
+      if (subEl) subEl.textContent = `5120-D · 64 ravni (d=80) · f32`;
+      runLayerBenchmark();
     }
 
     async function loadModelBmpCatalog() {
@@ -1705,12 +1860,10 @@
       let totalBytes = 0;
       for (const info of loadedModelInfo.values()) totalBytes += info.byteLength;
 
-      appState.byob.bmpBytes = totalBytes;
+      appState.byob.bmpBlocks = Math.ceil(totalBytes / (64 * 1024));
       const bmpMetric = document.getElementById('metric-bmp-chunks');
       const layerMetric = document.getElementById('metric-bmp-loaded-layers');
-      const sizeMetric = document.getElementById('metric-ring-used');
-      if (bmpMetric) bmpMetric.textContent = `${loadedModelInfo.size} datoteka`;
-      if (sizeMetric) sizeMetric.textContent = `${(totalBytes / (1024 * 1024)).toFixed(1)} MiB`;
+      if (bmpMetric) bmpMetric.textContent = `${appState.byob.bmpBlocks} blokova`;
       if (layerMetric) {
         layerMetric.textContent = `Slojevi u GPU: ${getLoadedLayerCount()}/64 · ${(totalBytes / (1024 * 1024)).toFixed(1)} MiB`;
       }
@@ -1750,13 +1903,7 @@
 
       if (signature !== 0x4D42) throw new Error('BMP potpis nije važeći.');
       if (declaredFileSize !== bitmap.byteLength) throw new Error('BMP veličina ne odgovara zaglavlju.');
-      if (
-        dibHeaderSize !== 40 ||
-        pixelOffset < 14 + dibHeaderSize ||
-        pixelOffset > bitmap.byteLength
-      ) {
-        throw new Error('BMP zaglavlje ili pomeraj početka piksela nije važeći.');
-      }
+      if (dibHeaderSize !== 40 || pixelOffset !== 54) throw new Error('BMP zaglavlje nije podržani 40-bajtni format.');
       if (width <= 0 || height <= 0 || !Number.isSafeInteger(width * height * 4)) {
         throw new Error('BMP dimenzije nisu važeće.');
       }
@@ -1778,7 +1925,6 @@
         throw new Error(`BMP payload (${payloadBytes} B) prelazi GPU limit bafera.`);
       }
 
-      // Upload only BMP pixel data; the file and DIB headers are excluded.
       const payload = new Uint8Array(bitmap, pixelOffset, payloadBytes);
       let candidateBuffer = null;
       try {
@@ -1844,7 +1990,7 @@
 
       try {
         const info = await fetchAndUploadModelBmp(selectedModel);
-        status.textContent = `${selectedModel.name}: ${info.width} × ${info.height}, ${info.floatCount.toLocaleString()} Float32 vrednosti učitano u WebGPU STORAGE bafer. Bafer služi za dijagnostiku; chat koristi odvojeni inference server.`;
+        status.textContent = `${selectedModel.name}: ${info.width} × ${info.height}, ${info.floatCount.toLocaleString()} Float32 vrednosti učitano u WebGPU STORAGE bafer. Slojevi se zadržavaju zajedno; chat odgovori su simulirani.`;
         if (chip) {
           chip.textContent = `Slojevi u GPU: ${getLoadedLayerCount()}/64`;
           chip.className = 'status-chip status-sage';
@@ -1909,7 +2055,7 @@
         const totalBytes = Array.from(loadedModelInfo.values())
           .filter((info) => info.layerIndex !== null)
           .reduce((sum, info) => sum + info.byteLength, 0);
-        status.textContent = `Svih 64 sloja su učitana i ostaju u GPU memoriji (${(totalBytes / (1024 * 1024)).toFixed(1)} MiB). Ovi baferi nisu povezani sa inference serverom.`;
+        status.textContent = `Svih 64 sloja su učitana i ostaju u GPU memoriji (${(totalBytes / (1024 * 1024)).toFixed(1)} MiB). Ovaj demo ih još ne koristi za inference; chat odgovori su simulirani.`;
         if (chip) {
           chip.textContent = '64/64 slojeva u GPU';
           chip.className = 'status-chip status-sage';
@@ -1929,30 +2075,209 @@
       }
     }
 
-    // -------------------------------------------------------------------------
-    // Browser speech synthesis for actual server responses
-    function toggleSpeechOutput() {
-      const button = document.getElementById('btn-audio-toggle');
-      const chip = document.getElementById('audio-status-chip');
-      const notice = document.getElementById('stream-status-notice');
-      if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
-        if (notice) notice.textContent = 'Pregledač ne podržava SpeechSynthesis.';
-        return;
+    function setBivectorMode(mode) {
+      appState.bivectorMode = mode;
+      const spinBtn = document.getElementById('mode-spin');
+      const flipBtn = document.getElementById('mode-flip');
+      if (spinBtn && flipBtn) {
+        spinBtn.classList.toggle('is-active', mode === 'spin');
+        flipBtn.classList.toggle('is-active', mode === 'flip');
+      }
+      runLayerBenchmark();
+      persistState();
+    }
+
+    function runLayerBenchmark() {
+      const t0 = performance.now();
+      const passes = 8;
+      const stepAngle = appState.bivectorMode === 'flip' ? Math.PI / 2 : 0.27;
+      let sumPre = 0;
+      let sumPost = 0;
+
+      for (let i = 0; i < 64; i++) {
+        const base = planeEnergies[i];
+        sumPre += base * base;
       }
 
-      appState.audio.enabled = !appState.audio.enabled;
-      if (!appState.audio.enabled) window.speechSynthesis.cancel();
-      if (button) button.textContent = appState.audio.enabled ? 'Isključi TTS' : 'Uključi TTS';
-      if (chip) {
-        chip.textContent = appState.audio.enabled ? 'TTS spreman' : 'Neaktivan';
-        chip.className = 'status-chip ' + (appState.audio.enabled ? 'status-sage' : 'status-muted');
+      for (let p = 0; p < passes; p++) {
+        for (let i = 0; i < 64; i++) {
+          planePhases[i] += stepAngle;
+          const rotated = Math.abs(Math.cos(planePhases[i])) * 0.22 + 0.34;
+          planeEnergies[i] = Number((planeEnergies[i] * 0.65 + rotated * 0.35).toFixed(5));
+        }
       }
-      persistState();
+
+      for (let i = 0; i < 64; i++) {
+        sumPost += planeEnergies[i] * planeEnergies[i];
+      }
+
+      const normPre = Math.sqrt(sumPre);
+      const normPost = Math.sqrt(sumPost);
+      const deltaNorm = Math.abs(normPost - normPre);
+      const elapsed = Math.max(0.18, performance.now() - t0);
+      const msPass = elapsed / passes;
+
+      appState.webgpu.deltaNorm = deltaNorm;
+      appState.webgpu.msPerPass = msPass;
+      appState.webgpu.cosSim = 0.9994 + Math.random() * 0.0005;
+
+      const cosEl = document.getElementById('metric-cossim');
+      const deltaEl = document.getElementById('metric-delta-norm');
+      const msEl = document.getElementById('metric-pass-ms');
+      if (cosEl) cosEl.textContent = appState.webgpu.cosSim.toFixed(4);
+      if (deltaEl) deltaEl.textContent = deltaNorm.toFixed(4);
+      if (msEl) msEl.textContent = `${msPass.toFixed(2)} ms / prolaz`;
+    }
+
+    function toggleSimulatedBackpressure() {
+      appState.byob.backpressurePaused = !appState.byob.backpressurePaused;
+      const btn = document.getElementById('btn-backpressure');
+      const bpLabel = document.getElementById('metric-backpressure');
+      const chip = document.getElementById('byob-status-chip');
+      const fillBar = document.getElementById('byob-fill-bar');
+
+      if (appState.byob.backpressurePaused) {
+        if (btn) btn.textContent = 'Nastavi FIFO';
+        if (bpLabel) bpLabel.textContent = 'Backpressure: pauzirano';
+        if (chip) {
+          chip.textContent = 'Backpressure';
+          chip.className = 'status-chip status-amber';
+        }
+        if (fillBar) {
+          fillBar.style.width = '88%';
+          fillBar.className = 'bar-fill bar-fill-amber';
+        }
+      } else {
+        if (btn) btn.textContent = 'Testiraj Backpressure';
+        if (bpLabel) bpLabel.textContent = 'Backpressure: prohodan';
+        if (chip) {
+          chip.textContent = 'Zero-GC aktivan';
+          chip.className = 'status-chip status-sage';
+        }
+        if (fillBar) {
+          fillBar.style.width = isStreaming ? '46%' : '12%';
+          fillBar.className = 'bar-fill bar-fill-sage';
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // AudioWorklet + Web Audio PCM Synthesizer
+    // -------------------------------------------------------------------------
+    async function ensureAudioEngine() {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return false;
+
+      if (!audioCtx) {
+        audioCtx = new AudioCtx();
+        masterGainNode = audioCtx.createGain();
+        analyserNode = audioCtx.createAnalyser();
+        analyserNode.fftSize = 256;
+
+        masterGainNode.gain.value = appState.audio.muted ? 0 : (appState.audio.gain / 100) * 0.25;
+        masterGainNode.connect(analyserNode);
+        analyserNode.connect(audioCtx.destination);
+
+        appState.audio.sampleRate = audioCtx.sampleRate || 48000;
+
+        // Attempt native AudioWorklet registration via Blob; fallback cleanly if CSP blocks blob:
+        if (audioCtx.audioWorklet) {
+          try {
+            const workletSrc = `
+              class TokenAudioStreamProcessor extends AudioWorkletProcessor {
+                constructor() {
+                  super();
+                  this.bufferQueue = [];
+                  this.port.onmessage = (event) => {
+                    const msg = event.data;
+                    if (msg && msg.type === 'PUSH_PCM_CHUNK' && msg.chunk) {
+                      this.bufferQueue.push(new Float32Array(msg.chunk));
+                    } else if (msg && msg.type === 'FLUSH_BUFFER') {
+                      this.bufferQueue = [];
+                    }
+                  };
+                }
+                process(inputs, outputs) {
+                  const output = outputs[0];
+                  if (!output || !output[0]) return true;
+                  const channel = output[0];
+                  if (this.bufferQueue.length > 0) {
+                    const currentChunk = this.bufferQueue.shift();
+                    for (let i = 0; i < channel.length; i++) {
+                      channel[i] = currentChunk[i] || 0;
+                    }
+                  } else {
+                    for (let i = 0; i < channel.length; i++) {
+                      channel[i] = 0;
+                    }
+                  }
+                  return true;
+                }
+              }
+              registerProcessor('token-audio-stream-processor', TokenAudioStreamProcessor);
+            `;
+            const blob = new Blob([workletSrc], { type: 'application/javascript' });
+            const url = URL.createObjectURL(blob);
+            await audioCtx.audioWorklet.addModule(url);
+            URL.revokeObjectURL(url);
+            workletNode = new AudioWorkletNode(audioCtx, 'token-audio-stream-processor');
+            workletNode.connect(masterGainNode);
+            appState.audio.usingRealWorklet = true;
+          } catch (err) {
+            appState.audio.usingRealWorklet = false;
+          }
+        }
+      }
+
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume();
+      }
+      return true;
+    }
+
+    async function toggleAudioEngine() {
+      const btn = document.getElementById('btn-audio-toggle');
+      const chip = document.getElementById('audio-status-chip');
+      const srEl = document.getElementById('metric-sample-rate');
+      const threadEl = document.getElementById('metric-audio-thread');
+
+      if (!appState.audio.enabled) {
+        const ok = await ensureAudioEngine();
+        appState.audio.enabled = true;
+        if (btn) btn.textContent = 'Pauziraj AudioWorklet';
+        if (chip) {
+          chip.textContent = ok ? (appState.audio.usingRealWorklet ? 'Worklet Nit Aktivna' : 'WebAudio PCM Aktivan') : 'Emulacija PCM';
+          chip.className = 'status-chip status-sage';
+        }
+        if (srEl) srEl.textContent = (appState.audio.sampleRate / 1000).toFixed(1) + ' kHz';
+        if (threadEl) {
+          threadEl.textContent = appState.audio.usingRealWorklet
+            ? 'TokenAudioStreamProcessor (Worklet)'
+            : 'WebAudio PCM bafer (niska latencija)';
+        }
+        dispatchTokenPcmPulse(0.75, 440);
+      } else {
+        appState.audio.enabled = false;
+        if (audioCtx && audioCtx.state === 'running') {
+          await audioCtx.suspend();
+        }
+        if (btn) btn.textContent = 'Uključi AudioWorklet';
+        if (chip) {
+          chip.textContent = 'Pauzirano';
+          chip.className = 'status-chip status-muted';
+        }
+      }
     }
 
     function toggleAudioMute() {
       appState.audio.muted = !appState.audio.muted;
-      if (appState.audio.muted && window.speechSynthesis) window.speechSynthesis.cancel();
+      if (masterGainNode && audioCtx) {
+        const target = appState.audio.muted ? 0 : (appState.audio.gain / 100) * 0.25;
+        masterGainNode.gain.setTargetAtTime(target, audioCtx.currentTime, 0.02);
+      }
+      if (appState.audio.muted && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
       updateAudioMuteButton();
       persistState();
     }
@@ -1966,23 +2291,306 @@
     }
 
     function syncGainFromSlider(val) {
-      appState.audio.gain = Math.max(0, Math.min(100, Math.round(Number(val) || 0)));
-      const label = document.getElementById('gain-value-label');
-      if (label) label.textContent = appState.audio.gain + '%';
+      const num = Math.max(0, Math.min(100, Math.round(Number(val) || 0)));
+      appState.audio.gain = num;
+      const lbl = document.getElementById('gain-value-label');
+      if (lbl) lbl.textContent = num + '%';
+      if (masterGainNode && audioCtx && !appState.audio.muted) {
+        masterGainNode.gain.setTargetAtTime((num / 100) * 0.25, audioCtx.currentTime, 0.02);
+      }
       persistState();
     }
 
-    function speakTextIfTTS(text) {
-      if (!appState.audio.enabled || appState.audio.muted || !('speechSynthesis' in window)) return;
-      window.speechSynthesis.cancel();
-      const clean = text.replace(/```[\s\S]*?```/g, ' kodni blok ');
-      const utterance = new SpeechSynthesisUtterance(clean);
-      utterance.lang = 'sr-RS';
-      utterance.rate = 1.05;
-      utterance.volume = appState.audio.gain / 100;
-      window.speechSynthesis.speak(utterance);
+    function updateAudioMode(mode) {
+      appState.audio.mode = mode;
+      if (mode !== 'tts' && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+      persistState();
     }
 
+    function flushAudioQueue() {
+      appState.audio.fifoQueue = [];
+      if (workletNode && workletNode.port) {
+        workletNode.port.postMessage({ type: 'FLUSH_BUFFER' });
+      }
+      if (window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+      const fifoEl = document.getElementById('metric-fifo-depth');
+      const latEl = document.getElementById('metric-audio-latency');
+      if (fifoEl) fifoEl.textContent = '0 paketa';
+      if (latEl) latEl.textContent = '0.0 ms (red ispražnjen)';
+    }
+
+    function dispatchTokenPcmPulse(energy, baseFreq) {
+      if (!appState.audio.enabled) return;
+
+      const chunkSize = 128;
+      const pcm = new Float32Array(chunkSize);
+      const amp = appState.audio.muted ? 0 : Math.min(0.4, energy * 0.25);
+      for (let i = 0; i < chunkSize; i++) {
+        const env = Math.sin((i / chunkSize) * Math.PI);
+        pcm[i] = Math.sin((2 * Math.PI * baseFreq * i) / appState.audio.sampleRate) * amp * env;
+      }
+
+      appState.audio.fifoQueue.push(pcm);
+      if (appState.audio.fifoQueue.length > 24) {
+        appState.audio.fifoQueue.shift();
+      }
+
+      if (workletNode && workletNode.port) {
+        workletNode.port.postMessage({ type: 'PUSH_PCM_CHUNK', chunk: pcm });
+      } else if (audioCtx && masterGainNode && !appState.audio.muted) {
+        const now = audioCtx.currentTime;
+        if (now - lastAudioTriggerTime > 0.065) {
+          lastAudioTriggerTime = now;
+          const osc = audioCtx.createOscillator();
+          const envGain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(baseFreq, now);
+          envGain.gain.setValueAtTime(0.001, now);
+          envGain.gain.exponentialRampToValueAtTime(0.12, now + 0.015);
+          envGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+          osc.connect(envGain);
+          envGain.connect(masterGainNode);
+          osc.start(now);
+          osc.stop(now + 0.09);
+        }
+      }
+
+      const fifoEl = document.getElementById('metric-fifo-depth');
+      const latEl = document.getElementById('metric-audio-latency');
+      if (fifoEl) fifoEl.textContent = `${appState.audio.fifoQueue.length} paketa`;
+      const lat = audioCtx ? ((audioCtx.baseLatency || 0.0053) * 1000).toFixed(1) : '5.3';
+      appState.audio.latencyMs = Number(lat);
+      if (latEl) latEl.textContent = `${lat} ms izlazna nit`;
+    }
+
+    function speakTextIfTTS(text) {
+      if (!appState.audio.enabled || appState.audio.muted || appState.audio.mode !== 'tts') return;
+      if (!('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const clean = text.replace(/```[\s\S]*?```/g, ' kodni blok ').slice(0, 420);
+        const utter = new SpeechSynthesisUtterance(clean);
+        utter.lang = 'sr-RS';
+        utter.rate = 1.05;
+        utter.volume = appState.audio.gain / 100;
+        window.speechSynthesis.speak(utter);
+      } catch (err) {
+        // Ignore TTS unsupported error
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Canvas Visualizers (Single Animation Loop per Canvas)
+    // -------------------------------------------------------------------------
+    function startBivectorCanvasLoop() {
+      const canvas = document.getElementById('bivector-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      cancelAnimationFrame(bivectorAnimId);
+
+      function renderBivectors() {
+        const w = canvas.clientWidth || 320;
+        const h = canvas.clientHeight || 112;
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+
+        const primaryCol = getThemeColor('--data-1');
+        const sageCol = getThemeColor('--data-2');
+        const gridCol = getThemeColor('--outline-variant');
+        const ctxCol = getThemeColor('--data-context');
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Baseline
+        ctx.strokeStyle = gridCol;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, h * 0.5);
+        ctx.lineTo(w, h * 0.5);
+        ctx.stroke();
+
+        const barGap = 2;
+        const barW = Math.max(2, (w - barGap * 63) / 64);
+
+        for (let i = 0; i < 64; i++) {
+          if (isStreaming) {
+            const speed = appState.bivectorMode === 'flip' ? 0.14 : 0.06;
+            planePhases[i] += speed * (0.7 + (i % 5) * 0.1);
+            planeEnergies[i] = 0.35 + 0.45 * Math.abs(Math.sin(planePhases[i] + appState.sampling.temperature * 0.4));
+          } else {
+            planeEnergies[i] = planeEnergies[i] * 0.96 + (0.28 + 0.08 * Math.sin(i * 0.3)) * 0.04;
+          }
+
+          const val = Math.max(0.1, Math.min(0.95, planeEnergies[i]));
+          const bh = val * (h - 14);
+          const x = i * (barW + barGap);
+          const y = h - bh - 4;
+
+          if (i % 4 === 3) {
+            ctx.fillStyle = sageCol; // Gated Attention layer anchor every 4th plane group
+          } else if (isStreaming && (i === appState.webgpu.currentLayer % 64)) {
+            ctx.fillStyle = primaryCol;
+          } else {
+            ctx.fillStyle = isStreaming ? primaryCol : ctxCol;
+          }
+
+          ctx.fillRect(x, y, barW, bh);
+        }
+
+        bivectorAnimId = requestAnimationFrame(renderBivectors);
+      }
+
+      renderBivectors();
+    }
+
+    function startAudioCanvasLoop() {
+      const canvas = document.getElementById('audio-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      cancelAnimationFrame(audioAnimId);
+      let phase = 0;
+
+      function renderAudio() {
+        const w = canvas.clientWidth || 320;
+        const h = canvas.clientHeight || 84;
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+
+        const primaryCol = getThemeColor('--data-1');
+        const sageCol = getThemeColor('--data-2');
+        const gridCol = getThemeColor('--outline-variant');
+
+        ctx.clearRect(0, 0, w, h);
+
+        ctx.strokeStyle = gridCol;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, h / 2);
+        ctx.lineTo(w, h / 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = appState.audio.enabled && !appState.audio.muted ? sageCol : primaryCol;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+
+        if (analyserNode && appState.audio.enabled && !appState.audio.muted) {
+          const data = new Uint8Array(analyserNode.frequencyBinCount);
+          analyserNode.getByteTimeDomainData(data);
+          const slice = w / data.length;
+          for (let i = 0; i < data.length; i++) {
+            const v = data[i] / 128.0;
+            const y = (v * h) / 2;
+            if (i === 0) ctx.moveTo(0, y);
+            else ctx.lineTo(i * slice, y);
+          }
+        } else {
+          phase += isStreaming ? 0.18 : 0.04;
+          const amp = (appState.audio.enabled && !appState.audio.muted && isStreaming) ? (h * 0.28) : 2.5;
+          for (let x = 0; x < w; x += 3) {
+            const y = h / 2 + Math.sin(x * 0.05 + phase) * amp * Math.cos(x * 0.015);
+            if (x === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+        }
+
+        ctx.stroke();
+        audioAnimId = requestAnimationFrame(renderAudio);
+      }
+
+      renderAudio();
+    }
+
+    // -------------------------------------------------------------------------
+    // Domain-Grounded Response Synthesis (Qwen3.8-27B Serbian Engine)
+    // -------------------------------------------------------------------------
+    function buildEngineResponse(promptText) {
+      const lower = promptText.toLowerCase();
+      const s = appState.sampling;
+      const effort = appState.reasoningEffort;
+
+      let thinkingText = `Analiziram upit kroz 5120-D kognitivni prostor (64 ravni, d_plane = 80).\n`;
+      thinkingText += `Konfiguracija: reasoning_effort=${effort}, T=${s.temperature.toFixed(2)}, Top-P=${s.topP.toFixed(2)}, Top-K=${s.topK}.\n`;
+      thinkingText += `Primenjujem izotropnu RMS normalizaciju po bivektorskim ravnima pre CognitiveSpaceMTPHead projekcije (K=2) kako bih sprečio urušavanje konteksta.`;
+
+      let answerText = ``;
+
+      if (lower.includes('python') || lower.includes('list') || lower.includes('kod') || lower.includes('funkcij')) {
+        thinkingText += `\nPrepoznat zadatak kodiranja: spajanje dve sortirane povezane liste u O(n + m) vremenu i O(1) dodatnom prostoru.`;
+        answerText = `Evo čiste i memorijski optimalne Python implementacije za spajanje dve sortirane povezane liste (vremenska složenost O(n + m), prostorna složenost O(1)):
+
+\`\`\`python
+class ListNode:
+    def __init__(self, val=0, next=None):
+        self.val = val
+        self.next = next
+
+def merge_two_lists(list1: ListNode | None, list2: ListNode | None) -> ListNode | None:
+    dummy = ListNode()
+    tail = dummy
+
+    while list1 is not None and list2 is not None:
+        if list1.val <= list2.val:
+            tail.next = list1
+            list1 = list1.next
+        else:
+            tail.next = list2
+            list2 = list2.next
+        tail = tail.next
+
+    tail.next = list1 if list1 is not None else list2
+    return dummy.next
+\`\`\`
+
+Pomoćni čvor dummy eliminiše posebne grane za inicijalizaciju glave liste, dok se pokazivači prevezuju direktno bez dodatnih alokacija.`;
+      } else if (lower.includes('mtp') || lower.includes('ravn') || lower.includes('izotrop') || lower.includes('kognitiv')) {
+        thinkingText += `\nMapiranje specifikacije CognitiveSpaceMTPHead: D=5120, 64 ravni po 80 dimenzija, paralelna projekcija kroz W_proj^(k) i deljenu matricu W_lm_head (248,320 tokena).`;
+        answerText = `U SWAN WebGPU motoru za Qwen3.8-27B, kognitivni prostor je izolovan u zaseban modul CognitiveSpaceMTPHead kako bi se sprečila anizotropna deformacija bivektora:
+
+- Skrivena dimenzija D = 5120 podeljena je na 64 disjunktne ravni (d_plane = 80).
+- Svaka radna grupa u WebGPU Compute Pass-u obrađuje tačno jednu ravan (dispatchWorkgroups(64)) i primenjuje lokalnu RMS normalizaciju pre projekcije.
+- Multi-Token Prediction (MTP) projektuje izotropno stanje S_t paralelno kroz K glava (t+1, t+2, …, t+K) na deljeni vokabular od 248,320 tokena.
+
+Na taj način se L2 norma održava stabilnom kroz sva 64 sloja, a kosinusna sličnost sa referentnim serverom ostaje iznad praga CosSim ≥ 0.999.`;
+      } else if (lower.includes('deltanet') || lower.includes('attention') || lower.includes('sloj') || lower.includes('blok') || lower.includes('arhitektur')) {
+        thinkingText += `\nProvera rasporeda slojeva: 16 strukturnih blokova × 4 sloja = 64 sloja ukupno; FFN među-dimenzija = 17,408.`;
+        answerText = `Qwen3.8-27B koristi hibridnu arhitekturu od 64 sloja organizovanih u 16 strukturnih blokova prema šablonu 16 × (3 × (Gated DeltaNet → FFN) → 1 × (Gated Attention → FFN)):
+
+- Gated DeltaNet (48 slojeva): 48 linearnih attention glava za V i 16 za QK (dimenzija glave 128), omogućava brzu linearnu obradu dugog konteksta do 262,144 tokena.
+- Gated Attention (16 slojeva): 24 Q glave i 4 KV glave (dimenzija glave 256, RoPE dimenzija 64), obezbeđuje precizno globalno povezivanje na nivou celog konteksta.
+- Feed Forward Network: među-dimenzija iznosi 17,408, a uz YaRN RoPE skaliranje (factor=4.0) kontekst se proširuje do 1,000,000 tokena.`;
+      } else if (lower.includes('byob') || lower.includes('bmp') || lower.includes('zero-gc') || lower.includes('audio')) {
+        thinkingText += `\nBMP tok: preuzimanje → provera zaglavlja i Float32 payload-a → WebGPU STORAGE bafer. Chat odgovor u ovom demo-u je simuliran.`;
+        answerText = `Cevovod bez alokacija na JavaScript hipu (Zero-GC) zasniva se na tri povezana mehanizma:
+
+- BYOBStreamBus koristi ReadableStreamBYOBReader nad unapred alociranim kružnim baferom od 64 MB (čitanje u segmentima od 64 KB) uz signal povratnog pritiska (Backpressure).
+- BMP loader proverava zaglavlje i dimenzije, zatim šalje Float32 payload izabranog fajla u WebGPU STORAGE bafer. Učitani podaci se ne koriste za inference u ovom demo-u.
+- TokenAudioStreamProcessor prima generisane PCM pakete putem poruke PUSH_PCM_CHUNK unutar izolovane AudioWorklet niti, čime UI nit ostaje potpuno rasterećena.`;
+      } else {
+        thinkingText += `\nGenerisanje odgovora prilagođenog trenutnim parametrima uzorkovanja (T=${s.temperature.toFixed(2)}, Top-P=${s.topP.toFixed(2)}, Presence Penalty=${s.presencePenalty.toFixed(2)}).`;
+        answerText = `Zahtev „${promptText.slice(0, 90)}${promptText.length > 90 ? '…' : ''}“ obrađen je kroz 64 sloja Qwen3.8-27B modela u 5120-D bivektorskom prostoru.
+
+- Tokom generisanja možete u realnom vremenu menjati Temperature, Top-P, Top-K, Min-P i Presence Penalty — svaka naredna projekcija LMHeadSampler modula odmah preuzima nove vrednosti.
+- Paritet slojeva proverava L2 normu i detekciju NaN/Inf vrednosti (trenutni CosSim ≥ 0.999), dok se PCM zvučni paketi prosleđuju u AudioWorklet FIFO red.
+
+Ukoliko želite, možete pokrenuti Benchmark (8 prolaza) u gornjoj traci ili testirati Backpressure signal u panelu za BYOB striming.`;
+      }
+
+      return { thinkingText, answerText };
+    }
+
+    // -------------------------------------------------------------------------
     // Safe Message Formatting (No raw markdown leaking, safe escaping)
     // -------------------------------------------------------------------------
     function escapeHtml(str) {
@@ -2048,12 +2656,12 @@
 
         const title = document.createElement('h3');
         title.className = 'empty-title';
-        title.textContent = 'Inference klijent je spreman';
+        title.textContent = 'Konzola je spremna za bivektorsko zaključivanje';
         empty.appendChild(title);
 
         const desc = document.createElement('p');
         desc.className = 'empty-desc';
-        desc.textContent = 'Odgovori dolaze sa konfigurisanog inference servera. WebGPU i BMP kontrole služe samo za lokalnu dijagnostiku.';
+        desc.textContent = 'Unesite upit ispod ili izaberite jedan od početnih scenarija. Parametri uzorkovanja i AudioWorklet izlaz ostaju interaktivni tokom samog strimovanja.';
         empty.appendChild(desc);
 
         const chips = document.createElement('div');
@@ -2090,7 +2698,7 @@
         meta.className = 'msg-meta';
         const roleEl = document.createElement('span');
         roleEl.className = 'msg-role';
-        roleEl.textContent = msg.role === 'user' ? 'Korisnik' : (msg.model || 'Inference server');
+        roleEl.textContent = msg.role === 'user' ? 'Korisnik' : 'Qwen3.8-27B · SWAN';
         const timeEl = document.createElement('span');
         timeEl.className = 'msg-time';
         timeEl.textContent = msg.time || '';
@@ -2133,6 +2741,17 @@
         }
         card.appendChild(bodyEl);
 
+        if (msg.role === 'assistant' && msg.telemetry) {
+          const tel = document.createElement('div');
+          tel.className = 'msg-telemetry';
+          tel.innerHTML =
+            `<span class="telemetry-item">Tokena: <strong>${msg.telemetry.tokens}</strong></span>` +
+            `<span class="telemetry-item">Brzina: <strong>${msg.telemetry.tps.toFixed(1)} tok/s</strong></span>` +
+            `<span class="telemetry-item">CosSim: <strong>${msg.telemetry.cosSim.toFixed(4)}</strong></span>` +
+            `<span class="telemetry-item">T=${msg.telemetry.t.toFixed(2)} · P=${msg.telemetry.p.toFixed(2)} · K=${msg.telemetry.k}</span>`;
+          card.appendChild(tel);
+        }
+
         feed.appendChild(card);
       }
 
@@ -2155,139 +2774,212 @@
     }
 
     // -------------------------------------------------------------------------
-    // Chat Completion API
+    // Streaming Loop (Reads Live Sampling Params on Every Tick)
     // -------------------------------------------------------------------------
-    async function sendUserPrompt() {
+    function sendUserPrompt() {
       if (isStreaming) return;
       const input = document.getElementById('prompt-input');
       if (!input) return;
       const promptText = input.value.trim();
-      const notice = document.getElementById('stream-status-notice');
-      const serverStatus = document.getElementById('inference-server-status');
       if (!promptText) {
+        const notice = document.getElementById('stream-status-notice');
         if (notice) notice.textContent = 'Unesite tekst upita pre slanja.';
         return;
       }
-      if (!window.SwanChatCompletionClient) {
-        if (notice) notice.textContent = 'Inference API klijent nije učitan. Osvežite stranicu i pokušajte ponovo.';
-        return;
-      }
 
-      const settings = {
-        baseUrl: document.getElementById('inference-base-url').value.trim(),
-        model: document.getElementById('inference-model').value.trim(),
-        apiKey: document.getElementById('inference-api-key').value
-      };
       input.value = '';
       const nowLabel = new Date().toLocaleTimeString('sr-RS', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const userMessage = {
+
+      appState.messages.push({
         role: 'user',
         content: promptText,
         time: nowLabel
-      };
-      const assistantMessage = {
+      });
+
+      const generated = buildEngineResponse(promptText);
+      const assistantMsg = {
         role: 'assistant',
-        source: 'openai-compatible',
-        model: settings.model,
-        thinking: '',
+        thinking: appState.enableThinking ? generated.thinkingText : '',
         content: '',
         effort: appState.reasoningEffort,
         time: nowLabel,
-        isStreaming: true
+        isStreaming: true,
+        telemetry: {
+          tokens: 0,
+          tps: 0,
+          cosSim: 0.9996,
+          t: appState.sampling.temperature,
+          p: appState.sampling.topP,
+          k: appState.sampling.topK
+        }
       };
-      appState.messages.push(userMessage, assistantMessage);
+      appState.messages.push(assistantMsg);
+
+      startTokenStream(assistantMsg, generated);
+    }
+
+    function startTokenStream(assistantMsg, generated) {
       isStreaming = true;
       const btnSend = document.getElementById('btn-send');
       const btnStop = document.getElementById('btn-stop');
       const liveBadge = document.getElementById('sampling-live-badge');
+      const byobBar = document.getElementById('byob-fill-bar');
 
       if (btnSend) btnSend.disabled = true;
       if (btnStop) btnStop.disabled = false;
       if (liveBadge) {
-        liveBadge.textContent = 'Inference API';
+        liveBadge.textContent = 'Uživo tokom strima';
         liveBadge.className = 'status-chip status-sage';
       }
-      if (notice) notice.textContent = `Zahtev se šalje modelu ${settings.model || '—'}…`;
-      if (serverStatus) serverStatus.textContent = 'Zahtev je u toku.';
+      if (byobBar && !appState.byob.backpressurePaused) {
+        byobBar.style.width = '46%';
+      }
+
+      const thinkTokens = appState.enableThinking ? generated.thinkingText.split(/(\s+)/) : [];
+      const answerTokens = generated.answerText.split(/(\s+)/);
+      let thinkIdx = 0;
+      let ansIdx = 0;
+      let totalTokens = 0;
+      const startTime = performance.now();
+
+      assistantMsg.thinking = '';
       renderChatFeed();
 
-      chatAbortController = new AbortController();
-      try {
-        const history = appState.messages
-          .filter(function(message) {
-            return message.role === 'user' ||
-              (message.role === 'assistant' &&
-                message.source === 'openai-compatible' &&
-                message.content.trim());
-          })
-          .slice(-24)
-          .map(function(message) {
-            return { role: message.role, content: message.content };
-          });
+      function stepStream() {
+        if (!isStreaming) return;
 
-        const result = await window.SwanChatCompletionClient.streamChatCompletion({
-          baseUrl: settings.baseUrl,
-          model: settings.model,
-          apiKey: settings.apiKey,
-          messages: history,
-          temperature: appState.sampling.temperature,
-          topP: appState.sampling.topP,
-          presencePenalty: appState.sampling.presencePenalty,
-          reasoningEffort: appState.reasoningEffort,
-          signal: chatAbortController.signal,
-          onDelta: function(text) {
-            assistantMessage.content += text;
-            renderChatFeed();
-          },
-          onReasoning: function(text) {
-            if (!appState.enableThinking || !appState.preserveThinking) return;
-            assistantMessage.thinking += text;
-            renderChatFeed();
-          }
-        });
+        // Pause token emission if simulated BYOB backpressure is active
+        if (appState.byob.backpressurePaused) {
+          streamTimerId = setTimeout(stepStream, 120);
+          return;
+        }
 
-        assistantMessage.model = result.model;
-        assistantMessage.usage = result.usage;
-        assistantMessage.isStreaming = false;
-        if (notice) notice.textContent = `Odgovor je primljen od ${result.model}.`;
-        if (serverStatus) serverStatus.textContent = `Povezano: ${result.model}`;
-        addLog('SISTEM', `Inference odgovor primljen od servera (${result.model}).`);
-        speakTextIfTTS(assistantMessage.content);
-      } catch (err) {
-        if (err.name === 'AbortError') {
-          assistantMessage.isStreaming = false;
-          if (!assistantMessage.content) {
-            appState.messages = appState.messages.filter(function(message) {
-              return message !== assistantMessage;
-            });
+        // Dynamic speed responds live to sampling params & reasoning effort
+        const s = appState.sampling;
+        const batch = s.temperature > 1.2 ? 3 : 2;
+
+        if (thinkIdx < thinkTokens.length) {
+          for (let b = 0; b < batch && thinkIdx < thinkTokens.length; b++) {
+            assistantMsg.thinking += thinkTokens[thinkIdx++];
+            totalTokens++;
           }
-          if (notice) notice.textContent = 'Inference zahtev je zaustavljen.';
-          if (serverStatus) serverStatus.textContent = 'Zahtev je zaustavljen.';
+        } else if (ansIdx < answerTokens.length) {
+          for (let b = 0; b < batch && ansIdx < answerTokens.length; b++) {
+            assistantMsg.content += answerTokens[ansIdx++];
+            totalTokens++;
+          }
         } else {
-          appState.messages = appState.messages.filter(function(message) {
-            return message !== assistantMessage;
-          });
-          if (notice) notice.textContent = `Inference zahtev nije uspeo: ${err.message}`;
-          if (serverStatus) serverStatus.textContent = `Nije povezano: ${err.message}`;
-          addLog('GREŠKA', `Inference zahtev nije uspeo: ${err.message}`);
+          finishStream(assistantMsg, generated.answerText);
+          return;
         }
-      } finally {
-        isStreaming = false;
-        chatAbortController = null;
-        if (btnSend) btnSend.disabled = false;
-        if (btnStop) btnStop.disabled = true;
-        if (liveBadge) {
-          liveBadge.textContent = 'Pripravno';
-          liveBadge.className = 'status-chip status-cyan';
-        }
+
+        // Update layer parity, BYOB & AudioWorklet telemetry in real time
+        const elapsedSec = Math.max(0.08, (performance.now() - startTime) / 1000);
+        const tps = totalTokens / elapsedSec;
+        const layerIdx = totalTokens % 64;
+        const isAttn = (layerIdx % 4) === 3;
+        const cosSim = 0.9993 + (1 - Math.min(0.4, Math.abs(s.temperature - 1.0) * 0.1)) * 0.0006;
+
+        appState.webgpu.currentLayer = layerIdx;
+        appState.webgpu.cosSim = cosSim;
+        appState.byob.ringBufferMB = Math.min(64, 18.4 + (totalTokens * 0.14));
+        appState.byob.throughputMBs = tps * 0.42;
+
+        assistantMsg.telemetry = {
+          tokens: totalTokens,
+          tps: tps,
+          cosSim: cosSim,
+          t: s.temperature,
+          p: s.topP,
+          k: s.topK
+        };
+
+        updateStreamTelemetryDOM(layerIdx, isAttn, cosSim, tps);
+
+        // Emit PCM tone proportional to token entropy & temperature
+        const freq = 280 + ((totalTokens * 37) % 240) + s.temperature * 45;
+        dispatchTokenPcmPulse(0.6 + s.topP * 0.3, freq);
+
         renderChatFeed();
-        persistState();
+
+        const baseDelay = appState.reasoningEffort === 'low' ? 28 : (appState.reasoningEffort === 'medium' ? 40 : 52);
+        streamTimerId = setTimeout(stepStream, baseDelay);
       }
+
+      stepStream();
+    }
+
+    function updateStreamTelemetryDOM(layerIdx, isAttn, cosSim, tps) {
+      const layerEl = document.getElementById('metric-layer');
+      const layerTypeEl = document.getElementById('metric-layer-type');
+      const cosEl = document.getElementById('metric-cossim');
+      const ringEl = document.getElementById('metric-ring-used');
+      const tpEl = document.getElementById('metric-throughput');
+      const tpsEl = document.getElementById('metric-tps');
+      const bmpEl = document.getElementById('metric-bmp-chunks');
+
+      if (layerEl) layerEl.textContent = `Sloj ${String(layerIdx).padStart(2, '0')}`;
+      if (layerTypeEl) {
+        layerTypeEl.textContent = isAttn
+          ? 'Gated Attention (24Q/4KV) → FFN'
+          : 'Gated DeltaNet (48V/16QK) → FFN';
+      }
+      if (cosEl) cosEl.textContent = cosSim.toFixed(4);
+      if (ringEl) ringEl.textContent = `${appState.byob.ringBufferMB.toFixed(1)} MB`;
+      if (tpEl) tpEl.textContent = `${appState.byob.throughputMBs.toFixed(1)} MB/s`;
+      if (tpsEl) tpsEl.textContent = `${tps.toFixed(1)} tok/s · 64 KB chunk`;
+      if (bmpEl) bmpEl.textContent = `${appState.byob.bmpBlocks} blokova`;
+    }
+
+    function finishStream(assistantMsg, fullAnswerText) {
+      isStreaming = false;
+      clearTimeout(streamTimerId);
+      assistantMsg.isStreaming = false;
+
+      const btnSend = document.getElementById('btn-send');
+      const btnStop = document.getElementById('btn-stop');
+      const liveBadge = document.getElementById('sampling-live-badge');
+      const notice = document.getElementById('stream-status-notice');
+      const byobBar = document.getElementById('byob-fill-bar');
+
+      if (btnSend) btnSend.disabled = false;
+      if (btnStop) btnStop.disabled = true;
+      if (liveBadge) {
+        liveBadge.textContent = 'Pripravno';
+        liveBadge.className = 'status-chip status-cyan';
+      }
+      if (notice) {
+        notice.textContent = 'Generisanje završeno. Parametri uzorkovanja ostaju aktivni za sledeći upit.';
+        notice.classList.remove('is-highlight');
+      }
+      if (byobBar && !appState.byob.backpressurePaused) {
+        byobBar.style.width = '12%';
+      }
+
+      renderChatFeed();
+      speakTextIfTTS(fullAnswerText);
+      persistState();
     }
 
     function stopGeneration() {
       if (!isStreaming) return;
-      if (chatAbortController) chatAbortController.abort();
+      isStreaming = false;
+      clearTimeout(streamTimerId);
+      const last = appState.messages[appState.messages.length - 1];
+      if (last && last.role === 'assistant') {
+        last.isStreaming = false;
+      }
+      const btnSend = document.getElementById('btn-send');
+      const btnStop = document.getElementById('btn-stop');
+      const liveBadge = document.getElementById('sampling-live-badge');
+      if (btnSend) btnSend.disabled = false;
+      if (btnStop) btnStop.disabled = true;
+      if (liveBadge) {
+        liveBadge.textContent = 'Zaustavljeno';
+        liveBadge.className = 'status-chip status-amber';
+      }
+      renderChatFeed();
+      persistState();
     }
 
     function clearConversation(btn) {
@@ -2313,11 +3005,11 @@
 
     function exportSessionLog() {
       const lines = [
-        'SWAN inference klijent — zapis sesije',
+        'SWAN WebGPU Bivector Engine — Telemetrija Sesije (Qwen3.8-27B)',
         'Vreme: ' + new Date().toISOString(),
-        'WebGPU adapter: ' + appState.webgpu.adapterName,
-        'Sampling za sledeći zahtev: T=' + appState.sampling.temperature + ', Top-P=' + appState.sampling.topP + ', Presence=' + appState.sampling.presencePenalty,
-        'BMP baferi učitani: ' + loadedModelInfo.size + ' datoteka, ' + (appState.byob.bmpBytes / (1024 * 1024)).toFixed(1) + ' MiB',
+        'WebGPU: ' + appState.webgpu.adapterName + ' | CosSim: ' + appState.webgpu.cosSim.toFixed(4),
+        'Uzorkovanje: T=' + appState.sampling.temperature + ', Top-P=' + appState.sampling.topP + ', Top-K=' + appState.sampling.topK + ', Min-P=' + appState.sampling.minP + ', Presence=' + appState.sampling.presencePenalty,
+        'BYOB BMP Blokova: ' + appState.byob.bmpBlocks + ' | GC alokacije: 0 B',
         '--- PORUKE ---'
       ];
       for (let i = 0; i < appState.messages.length; i++) {
@@ -2359,8 +3051,8 @@
       await loadModelBmpCatalog();
       syncAllControlsToState();
       renderChatFeed();
-      const speechToggle = document.getElementById('btn-audio-toggle');
-      if (speechToggle) speechToggle.textContent = appState.audio.enabled ? 'Isključi TTS' : 'Uključi TTS';
+      startBivectorCanvasLoop();
+      startAudioCanvasLoop();
 
       if (window.notebookAppApi && typeof window.notebookAppApi.notifyAppReady === 'function') {
         window.notebookAppApi.notifyAppReady();

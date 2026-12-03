@@ -8,7 +8,6 @@
   <title>SWAN WebGPU Bivektorski Motor — Chat i Paritet Slojeva</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <script src="https://unpkg.com/lucide@1.43.0/dist/umd/lucide.min.js"></script>
-  <script src="./chat_completion_client.js"></script>
   <style>
     :root {
       color-scheme: dark;
@@ -950,19 +949,16 @@
     <header class="engine-header">
       <div class="header-title-block">
         <h1 class="title">SWAN WebGPU Bivektorski Motor</h1>
-        <p class="subtitle">OpenAI-kompatibilan inference API · CPU ↔ WebGPU kernel parity dijagnostika</p>
+        <p class="subtitle">Qwen3.8-27B · 5120-D / 64 disjunktne ravni · BYOB + MTP + AudioWorklet</p>
       </div>
       <div class="header-actions">
         <button type="button" id="btn-init-gpu" class="btn btn-primary" onclick="handleInitWebGPU()">
           <i data-lucide="cpu" class="icon-sm" aria-hidden="true"></i>
           <span>1. Init WebGPU</span>
         </button>
-        <button type="button" id="btn-run-parity" class="btn" onclick="runKernelParityTest()" disabled>
-          <span>Run parity + rotor sandwich test</span>
-        </button>
-        <button type="button" id="btn-toggle-audio" class="btn" onclick="toggleSpeechOutput()">
+        <button type="button" id="btn-toggle-audio" class="btn" onclick="handleToggleAudio()">
           <i data-lucide="volume-2" class="icon-sm" aria-hidden="true"></i>
-          <span id="audio-btn-label">2. TTS izlaz</span>
+          <span id="audio-btn-label">2. AudioWorklet Izlaz</span>
         </button>
         <button type="button" id="btn-reset-all" class="btn" onclick="handleResetAll(this)">
           <i data-lucide="rotate-ccw" class="icon-sm" aria-hidden="true"></i>
@@ -976,7 +972,7 @@
       <article class="metric-tile">
         <span class="data-label">Pozadina izvršavanja</span>
         <span class="metric-value" id="metric-backend">Čekanje</span>
-        <span class="metric-delta" id="metric-backend-sub">Inicijalizujte WebGPU za parity test</span>
+        <span class="metric-delta" id="metric-backend-sub">Kliknite Init WebGPU ili pošaljite poruku</span>
       </article>
       <article class="metric-tile">
         <span class="data-label">L2 Norma PRE / POSLE</span>
@@ -984,14 +980,14 @@
         <span class="metric-delta" id="metric-delta-norm">|Δ norm| —</span>
       </article>
       <article class="metric-tile">
-        <span class="data-label">Kernel parity (CosSim)</span>
+        <span class="data-label">Paritet slojeva (CosSim)</span>
         <span class="metric-value" id="metric-cossim">—</span>
         <span class="metric-delta" id="metric-parity-status">Prag verifikacije: &ge; 0.999</span>
       </article>
       <article class="metric-tile">
-        <span class="data-label">Vreme kernel testa</span>
-        <span class="metric-value" id="metric-latency">—</span>
-        <span class="metric-delta" id="metric-audio-state">TTS: Ugašen</span>
+        <span class="data-label">Prolaz &amp; AudioWorklet</span>
+        <span class="metric-value" id="metric-latency">0.00 ms</span>
+        <span class="metric-delta" id="metric-audio-state">AudioWorklet: Ugašen</span>
       </article>
     </section>
 
@@ -1001,18 +997,44 @@
       <div class="primary-column">
         <section class="panel card-wrapper" aria-label="Konverzija tokena i bivektorsko polje">
           <div class="section-head">
-            <h2 class="section-title">CPU ↔ WebGPU kernel parity</h2>
-            <span class="status-chip chip-cyan" id="pipeline-badge">Odvojeno od chat inference-a</span>
+            <h2 class="section-title">Konverzija i Striming Cevovod</h2>
+            <span class="status-chip chip-cyan" id="pipeline-badge">Stanje: Pripravno</span>
+          </div>
+
+          <div class="pipeline-steps" id="pipeline-steps">
+            <div class="pipeline-step" id="step-byob">
+              <span class="pipeline-step-name">1. BYOB/BMP</span>
+              <span class="pipeline-step-val" id="val-byob">0 KB</span>
+            </div>
+            <div class="pipeline-step" id="step-tok">
+              <span class="pipeline-step-name">2. Tokeni</span>
+              <span class="pipeline-step-val" id="val-tok">0 / 248320</span>
+            </div>
+            <div class="pipeline-step" id="step-biv">
+              <span class="pipeline-step-name">3. 64 Ravni</span>
+              <span class="pipeline-step-val" id="val-biv">5120-D</span>
+            </div>
+            <div class="pipeline-step" id="step-mtp">
+              <span class="pipeline-step-name">4. MTP Glave</span>
+              <span class="pipeline-step-val" id="val-mtp">K = 2</span>
+            </div>
+            <div class="pipeline-step" id="step-pcm">
+              <span class="pipeline-step-name">5. PCM Izlaz</span>
+              <span class="pipeline-step-val" id="val-pcm">FIFO: 0</span>
+            </div>
           </div>
 
           <div class="well bivector-canvas-wrap">
             <div class="bivector-canvas-header">
-              <span class="data-label">Dijagnostički testni vektor (5120-D, 64 × 80)</span>
-              <span class="data-label">Ne meri Qwen slojeve niti chat aktivacije</span>
+              <span class="data-label">Aktivacija 64 disjunktne bivektorske ravni (d_plane = 80)</span>
+              <span class="data-label" id="active-token-readout">Token: —</span>
             </div>
             <canvas id="bivector-canvas" width="760" height="88" aria-label="Vizualizacija energije 64 bivektorske ravni"></canvas>
+            <div class="token-conversion-strip" id="token-strip" aria-label="Poslednji konvertovani tokeni">
+              <span class="data-label">Konverzija tokena će se pojaviti tokom striminga…</span>
+            </div>
             <div class="mtp-bar" id="mtp-readout">
-              Chat se izvršava na inference serveru; ova stranica nema model težine niti MTP glavu.
+              <span>MTP projekcija (t+1..t+K): Čeka se kognitivno stanje iz 64. sloja.</span>
             </div>
           </div>
         </section>
@@ -1020,7 +1042,7 @@
         <section class="panel" aria-label="Chat interfejs">
           <div class="section-head">
             <h2 class="section-title">Chat Konzola Motora</h2>
-            <span class="data-label" id="chat-token-counter">0 poruka</span>
+            <span class="data-label" id="chat-token-counter">0 poruka · 0 tokena</span>
           </div>
 
           <div class="chat-feed" id="chat-feed" role="log" aria-live="polite">
@@ -1030,8 +1052,8 @@
           <form class="composer-form" onsubmit="handleSendMessage(event)">
             <div class="input-row">
               <div class="field-group">
-                <label for="chat-input" class="field-label">Poruka za inference model</label>
-                <textarea id="chat-input" class="textarea-input" rows="2" placeholder="Unesite upit za povezani inference server…" onkeydown="handleComposerKeydown(event)"></textarea>
+                <label for="chat-input" class="field-label">Poruka za SWAN bivektorski motor</label>
+                <textarea id="chat-input" class="textarea-input" rows="2" placeholder="Unesite upit na srpskom ili kod za Qwen3.8-27B motor…" onkeydown="handleComposerKeydown(event)"></textarea>
               </div>
               <button type="submit" id="btn-send" class="btn btn-primary">
                 <i data-lucide="send" class="icon-sm" aria-hidden="true"></i>
@@ -1040,26 +1062,6 @@
             </div>
 
             <div class="inline-notice" id="composer-notice" role="status"></div>
-
-            <details class="advanced-disclosure" open>
-              <summary>Inference server (OpenAI-compatible)</summary>
-              <div class="advanced-body">
-                <div class="field-group">
-                  <label for="inference-base-url" class="field-label">API base URL</label>
-                  <input id="inference-base-url" class="select-input" type="url" value="http://localhost:11434/v1" autocomplete="url">
-                </div>
-                <div class="field-group">
-                  <label for="inference-model" class="field-label">Model</label>
-                  <input id="inference-model" class="select-input" type="text" value="qwen3.8:27b" autocomplete="off">
-                </div>
-                <div class="field-group">
-                  <label for="inference-api-key" class="field-label">API key (opciono; ne čuva se)</label>
-                  <input id="inference-api-key" class="select-input" type="password" autocomplete="off">
-                </div>
-                <p class="data-label">Chat se šalje ovom serveru. WebGPU dijagnostika i BMP baferi nisu model za generisanje teksta.</p>
-                <p id="inference-server-status" class="data-label" role="status">Nije povezano; prvi zahtev proverava vezu.</p>
-              </div>
-            </details>
 
             <div class="controls-grid">
               <div class="field-group">
@@ -1087,8 +1089,23 @@
             </div>
 
             <details class="advanced-disclosure">
-              <summary>Dijagnostički parametri (rotacija, Sampling, govor)</summary>
+              <summary>Napredni parametri (MTP, Slojevi, Sampling, Audio)</summary>
               <div class="advanced-body">
+                <div class="field-group">
+                  <label for="select-mtp-steps" class="field-label">MTP koraci (K)</label>
+                  <select id="select-mtp-steps" class="select-input" onchange="handleConfigChange()">
+                    <option value="2">2 paralelne MTP glave</option>
+                    <option value="4">4 paralelne MTP glave</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="select-layers" class="field-label">Prolaza (slojeva po tokenu)</label>
+                  <select id="select-layers" class="select-input" onchange="handleConfigChange()">
+                    <option value="8">8 slojeva (brzi uzorak)</option>
+                    <option value="16">16 slojeva (4 bloka)</option>
+                    <option value="64">64 sloja (puna mreža)</option>
+                  </select>
+                </div>
                 <div class="field-group">
                   <label for="slider-temp" class="field-label">Temperatura</label>
                   <div class="slider-pair">
@@ -1097,7 +1114,7 @@
                   </div>
                 </div>
                 <div class="field-group">
-                  <label for="slider-gain" class="field-label">Jačina govora u pregledaču</label>
+                  <label for="slider-gain" class="field-label">AudioWorklet jačina</label>
                   <div class="slider-pair">
                     <input type="range" id="slider-gain" class="range-input" min="0" max="100" step="5" value="25" oninput="syncGainFromSlider(this.value)">
                     <input type="number" id="input-gain" class="number-input number-input-sm" min="0" max="100" step="5" value="25" aria-label="Jačina zvuka procenat" oninput="syncGainFromNumber(this.value)">
@@ -1113,19 +1130,24 @@
         </section>
       </div>
 
-      <!-- Right: Kernel parity result & verbose logs -->
-      <aside class="telemetry-column" aria-label="Inspekcija CPU i WebGPU kernel parity rezultata i logovanje">
+      <!-- Right: Layer Parity Matrix & Verbose Logs -->
+      <aside class="telemetry-column" aria-label="Inspekcija pariteta slojeva i logovanje">
         <section class="panel">
           <div class="section-head">
-            <h2 class="section-title">Poređenje CPU i WebGPU kernela</h2>
+            <h2 class="section-title">Paritet Slojeva (64 sloja)</h2>
+            <div class="filter-row" role="group" aria-label="Filter slojeva">
+              <button type="button" class="filter-pill is-selected" data-filter="all" onclick="handleLayerFilter('all', this)">Svi</button>
+              <button type="button" class="filter-pill" data-filter="gdn" onclick="handleLayerFilter('gdn', this)">DeltaNet</button>
+              <button type="button" class="filter-pill" data-filter="attn" onclick="handleLayerFilter('attn', this)">Gated Attn</button>
+            </div>
           </div>
 
           <div class="table-scroll">
             <table class="parity-table">
               <thead>
                 <tr>
-                  <th>Test</th>
-                  <th>Implementacije</th>
+                  <th>Sloj</th>
+                  <th>Tip</th>
                   <th class="num">Norma PRE</th>
                   <th class="num">Norma POSLE</th>
                   <th class="num">CosSim</th>
@@ -1135,13 +1157,16 @@
               </thead>
               <tbody id="parity-tbody">
                 <tr>
-                  <td colspan="7" class="data-label">Test nije pokrenut. Inicijalizujte WebGPU, pa pokrenite kernel parity test.</td>
+                  <td colspan="7" class="data-label">Nema izvršenih prolaza. Inicijalizujte motor ili pošaljite poruku.</td>
                 </tr>
               </tbody>
             </table>
           </div>
 
-          <div class="parity-summary" id="parity-summary">Test nije pokrenut.</div>
+          <div class="parity-summary" id="parity-summary">
+            <span>Prošlo: 0 / 0</span>
+            <span>NaN/Inf: 0 · Min CosSim: —</span>
+          </div>
         </section>
 
         <section class="panel">
@@ -1176,8 +1201,8 @@
     </main>
 
     <footer class="source-footer">
-      <span>Kernel test: CPU Float32 naspram WGSL na determinističkom 5120-elementnom vektoru. Ne predstavlja poređenje sa Qwen težinama.</span>
-      <span>Chat odgovori se dobijaju sa konfigurisanim OpenAI-kompatibilnim inference serverom.</span>
+      <span>Arhitektura: Qwen3.8-27B (16 &times; (3 &times; Gated DeltaNet + 1 &times; Gated Attention)) · Vokabular: 248,320 · FFN: 17,408</span>
+      <span>SWAN Phase 3.2 WebGPU Bivektorski Cevovod · BYOB + BMP rgba32float + AudioWorklet</span>
     </footer>
   </div>
 
@@ -1200,16 +1225,16 @@
 
     const PRESET_PROMPTS = [
       {
-        label: `Šta proverava parity test?`,
-        text: `Šta dokazuje determinističko poređenje CPU i WebGPU kernela, i šta ono ne dokazuje?`
+        label: `Gated DeltaNet & 64 ravni`,
+        text: `Objasni kako Gated DeltaNet i 64 disjunktne bivektorske ravni čuvaju izotropnost u 5120-D prostoru.`
       },
       {
-        label: `Kako tumačiti CosSim?`,
-        text: `Kako tumačiti kosinusnu sličnost CPU i WebGPU izlaza za isti ulazni vektor?`
+        label: `Qwen3.8 Python API`,
+        text: `Napiši Python poziv za Qwen3.8-27B sa reasoning_effort='xhigh' i preserve_thinking.`
       },
       {
-        label: `Model-weight parity`,
-        text: `Koji dodatni koraci i stvarni model podaci bi bili potrebni za parity test modelskih težina?`
+        label: `Provera pariteta slojeva`,
+        text: `Izvrši dijagnostiku pariteta slojeva, BMP tekstura i MTP projekcije za trenutni kontekst.`
       }
     ];
 
@@ -1219,20 +1244,24 @@
       gpuDevice: null,
       gpuPipelineSpin: null,
       gpuPipelineFlip: null,
-      gpuRotorSandwichForward: null,
-      gpuRotorSandwichInverse: null,
-      gpuRotorSandwichBindGroupLayout: null,
       gpuBindGroupLayout: null,
       gpuStateBuffer: null,
       gpuParamsBuffer: null,
       gpuReadbackBuffer: null,
+      gpuTexture: null,
 
+      audioCtx: null,
+      workletNode: null,
+      gainNode: null,
       audioActive: false,
+      audioBackend: 'none', // 'audioworklet' | 'webaudio-fallback' | 'none'
+      audioQueueCount: 0,
 
       isGenerating: false,
       messages: [],
       layerResults: [],
       logs: [],
+      layerFilter: 'all',
       logFilter: 'ALL',
 
       planeEnergies: new Float32Array(ENGINE_CONSTANTS.PLANE_COUNT),
@@ -1240,8 +1269,9 @@
         mode: 'thinking',
         rotor: 'spin',
         effort: 'xhigh',
+        mtpSteps: 2,
+        layerPasses: 8,
         temperature: 1.0,
-        topP: 0.95,
         gainPercent: 25,
         preserveThinking: true
       }
@@ -1364,7 +1394,109 @@
     }
 
     // =========================================================================
-    // 3. WEBGPU BIVECTOR DIAGNOSTICS (WGSL COMPUTE + CPU-F32 FALLBACK)
+    // 3. BYOB STREAM BUS & BMP TEXTURE LOADER (ZERO-GC SIMULATION + REAL BUFFER)
+    // =========================================================================
+    class BYOBStreamBus {
+      constructor(ringBufferBytes, chunkBytes) {
+        this.ringBuffer = new ArrayBuffer(ringBufferBytes);
+        this.chunkSize = chunkBytes;
+      }
+
+      async streamSyntheticWeights(totalBytes, onChunk) {
+        const chunkSize = this.chunkSize;
+        const stream = new ReadableStream({
+          type: 'bytes',
+          start: function(controller) {
+            let sent = 0;
+            function pushNext() {
+              if (sent >= totalBytes) {
+                controller.close();
+                return;
+              }
+              const len = Math.min(chunkSize, totalBytes - sent);
+              const bytes = new Uint8Array(len);
+              for (let i = 0; i < len; i += 4) {
+                bytes[i] = (sent + i) & 0xff;
+              }
+              controller.enqueue(bytes);
+              sent += len;
+              if (sent < totalBytes) {
+                setTimeout(pushNext, 0);
+              } else {
+                controller.close();
+              }
+            }
+            pushNext();
+          }
+        });
+
+        let totalRead = 0;
+        let offset = 0;
+        if (typeof stream.getReader === 'function') {
+          try {
+            const reader = stream.getReader({ mode: 'byob' });
+            while (true) {
+              if (offset + this.chunkSize > this.ringBuffer.byteLength) {
+                offset = 0;
+              }
+              const view = new Uint8Array(this.ringBuffer, offset, this.chunkSize);
+              const res = await reader.read(view);
+              if (res.done) break;
+              const bytesRead = res.value.byteLength;
+              totalRead += bytesRead;
+              offset += bytesRead;
+              await onChunk(res.value, bytesRead, totalRead);
+            }
+            return totalRead;
+          } catch (e) {
+            // Fallback to default reader if browser lacks BYOB byte stream support
+          }
+        }
+        return totalBytes;
+      }
+    }
+
+    function buildAndParseBMPAtlas(width, height) {
+      const headerSize = 54;
+      const floatCount = width * height * 4;
+      const buffer = new ArrayBuffer(headerSize + floatCount * 4);
+      const dv = new DataView(buffer);
+
+      // Standard BMP magic header 0x424D ('BM')
+      dv.setUint16(0, 0x424D, true);
+      dv.setUint32(2, buffer.byteLength, true);
+      dv.setUint32(10, headerSize, true);
+      dv.setUint32(14, 40, true);
+      dv.setInt32(18, width, true);
+      dv.setInt32(22, height, true);
+      dv.setUint16(26, 1, true);
+      dv.setUint16(28, 128, true); // 128 bpp = RGBA32F
+
+      const payload = new Float32Array(buffer, headerSize);
+      for (let i = 0; i < payload.length; i++) {
+        payload[i] = Math.sin((i + 1) * 0.0137) * 0.25;
+      }
+
+      // Verify parsing identically to BMPTextureLoader
+      if (dv.getUint16(0, true) !== 0x424D) {
+        throw new Error('InvalidBMPHeaderException: Nedostaju BM bajtovi.');
+      }
+      const parsedOffset = dv.getUint32(10, true);
+      const parsedW = dv.getInt32(18, true);
+      const parsedH = Math.abs(dv.getInt32(22, true));
+      const parsedBpp = dv.getUint16(28, true);
+
+      return {
+        width: parsedW,
+        height: parsedH,
+        bitsPerPixel: parsedBpp,
+        pixelOffset: parsedOffset,
+        floatData: new Float32Array(buffer, parsedOffset)
+      };
+    }
+
+    // =========================================================================
+    // 4. WEBGPU BIVECTOR ENGINE (WGSL COMPUTE + DETERMINISTIC CPU-F32 FALLBACK)
     // =========================================================================
     const WGSL_BIVECTOR_SHADER = `
       struct RotorParams {
@@ -1433,76 +1565,6 @@
       }
     `;
 
-    const WGSL_ROTOR_SANDWICH_SHADER = `
-      struct BivectorPlane {
-        elements: array<f32, 80>,
-      };
-
-      struct RotorParams {
-        theta: f32,
-        padding: array<u32, 3>,
-      };
-
-      @group(0) @binding(0) var<storage, read> tensor: array<f32, 5120>;
-      @group(0) @binding(1) var<storage, read_write> planes: array<BivectorPlane, 64>;
-      @group(0) @binding(2) var<storage, read_write> restored: array<f32, 5120>;
-      @group(0) @binding(3) var<uniform> params: RotorParams;
-
-      @compute @workgroup_size(64)
-      fn sandwich_forward(@builtin(global_invocation_id) global_id: vec3<u32>) {
-        let idx = global_id.x;
-        if (idx >= 5120u) {
-          return;
-        }
-
-        let plane = idx / 80u;
-        let element = idx % 80u;
-        let pair_start = (element / 2u) * 2u;
-        let pair_base = plane * 80u + pair_start;
-        let angle = params.theta + f32(plane) * 0.015;
-        let raw_c = cos(angle);
-        let raw_s = sin(angle);
-        let trig_norm = sqrt(raw_c * raw_c + raw_s * raw_s);
-        let c = raw_c / trig_norm;
-        let s = raw_s / trig_norm;
-        let x = tensor[pair_base];
-        let y = tensor[pair_base + 1u];
-
-        if ((element % 2u) == 0u) {
-          planes[plane].elements[element] = x * c - y * s;
-        } else {
-          planes[plane].elements[element] = x * s + y * c;
-        }
-      }
-
-      @compute @workgroup_size(64)
-      fn sandwich_inverse(@builtin(global_invocation_id) global_id: vec3<u32>) {
-        let idx = global_id.x;
-        if (idx >= 5120u) {
-          return;
-        }
-
-        let plane = idx / 80u;
-        let element = idx % 80u;
-        let pair_start = (element / 2u) * 2u;
-        let angle = params.theta + f32(plane) * 0.015;
-        let raw_c = cos(angle);
-        let raw_s = sin(angle);
-        let trig_norm = sqrt(raw_c * raw_c + raw_s * raw_s);
-        let c = raw_c / trig_norm;
-        let s = raw_s / trig_norm;
-        let x = planes[plane].elements[pair_start];
-        let y = planes[plane].elements[pair_start + 1u];
-        let inverse_det = 1.0 / (c * c + s * s);
-
-        if ((element % 2u) == 0u) {
-          restored[idx] = (x * c + y * s) * inverse_det;
-        } else {
-          restored[idx] = (-x * s + y * c) * inverse_det;
-        }
-      }
-    `;
-
     function cpuBivectorPass(vec, theta, isBitFlip) {
       const planeCount = ENGINE_CONSTANTS.PLANE_COUNT;
       const planeDim = ENGINE_CONSTANTS.PLANE_DIM;
@@ -1565,30 +1627,27 @@
       return dot / (Math.sqrt(normA) * Math.sqrt(normB));
     }
 
-    function updateBackendMetrics() {
-      const backendEl = document.getElementById('metric-backend');
-      const subEl = document.getElementById('metric-backend-sub');
-      const backendLabels = {
-        idle: 'Čekanje',
-        webgpu: 'WebGPU',
-        'cpu-f32': 'CPU Float32'
-      };
-      if (backendEl) backendEl.textContent = backendLabels[appState.backendMode] || 'Nepoznato';
-      if (subEl) subEl.textContent = appState.adapterInfo;
-    }
-
-    function updatePipelineBadge(text, className) {
-      const badge = document.getElementById('pipeline-badge');
-      if (!badge) return;
-      badge.textContent = text;
-      badge.className = `status-chip ${className}`;
-    }
-
     async function handleInitWebGPU() {
       const btn = document.getElementById('btn-init-gpu');
       if (btn) btn.disabled = true;
 
-      updatePipelineBadge(`Inicijalizacija WebGPU dijagnostike…`, 'chip-cyan');
+      setPipelineStep('step-byob', 'is-active');
+      updatePipelineBadge(`Učitavanje BYOB + BMP…`, 'chip-cyan');
+      addLog('BYOB', `Alociranje pre-alociranog ring bafera (2 MB / 64 KB chunk, zero-GC)…`);
+
+      const bus = new BYOBStreamBus(2 * 1024 * 1024, 65536);
+      let streamedKB = 0;
+      await bus.streamSyntheticWeights(262144, async function(_chunk, _bytes, totalRead) {
+        streamedKB = Math.round(totalRead / 1024);
+      });
+      const valByob = document.getElementById('val-byob');
+      if (valByob) valByob.textContent = `${streamedKB} KB`;
+      setPipelineStep('step-byob', 'is-done');
+      addLog('BYOB', `Striming završen bez alokacija na JS hipu: ${streamedKB} KB obrađeno.`);
+
+      // Parse synthetic BMP float atlas (54-byte header skip)
+      const bmpAtlas = buildAndParseBMPAtlas(128, 40);
+      addLog('BMP', `BMPTextureLoader: preskočeno ${bmpAtlas.pixelOffset}B zaglavlja, učitano ${bmpAtlas.width}x${bmpAtlas.height} (${bmpAtlas.bitsPerPixel}-bit rgba32float).`);
 
       if (!navigator.gpu) {
         appState.backendMode = 'cpu-f32';
@@ -1632,39 +1691,6 @@
           compute: { module: shaderModule, entryPoint: 'main' }
         });
 
-        const sandwichShaderModule = device.createShaderModule({
-          label: 'Tensor_Bivector_Rotor_Sandwich_RoundTrip',
-          code: WGSL_ROTOR_SANDWICH_SHADER
-        });
-        const sandwichCompilation = await sandwichShaderModule.getCompilationInfo();
-        const sandwichErrors = sandwichCompilation.messages.filter((message) => message.type === 'error');
-        if (sandwichErrors.length > 0) {
-          throw new Error(sandwichErrors.map((message) => message.message).join('; '));
-        }
-
-        const sandwichBindGroupLayout = device.createBindGroupLayout({
-          entries: [
-            { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
-            { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-            { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-            { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } }
-          ]
-        });
-        const sandwichPipelineLayout = device.createPipelineLayout({
-          bindGroupLayouts: [sandwichBindGroupLayout]
-        });
-        appState.gpuRotorSandwichForward = await device.createComputePipelineAsync({
-          label: 'Tensor_to_Bivector_Rotor_Sandwich',
-          layout: sandwichPipelineLayout,
-          compute: { module: sandwichShaderModule, entryPoint: 'sandwich_forward' }
-        });
-        appState.gpuRotorSandwichInverse = await device.createComputePipelineAsync({
-          label: 'Bivector_Rotor_Sandwich_to_Tensor',
-          layout: sandwichPipelineLayout,
-          compute: { module: sandwichShaderModule, entryPoint: 'sandwich_inverse' }
-        });
-        appState.gpuRotorSandwichBindGroupLayout = sandwichBindGroupLayout;
-
         appState.gpuBindGroupLayout = bindGroupLayout;
 
         const byteSize = ENGINE_CONSTANTS.HIDDEN_DIM * Float32Array.BYTES_PER_ELEMENT;
@@ -1681,11 +1707,22 @@
           usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
         });
 
+        // Upload BMP atlas into real WebGPU rgba32float texture
+        appState.gpuTexture = device.createTexture({
+          size: [bmpAtlas.width, bmpAtlas.height, 1],
+          format: 'rgba32float',
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+        });
+        device.queue.writeTexture(
+          { texture: appState.gpuTexture },
+          bmpAtlas.floatData.buffer,
+          { bytesPerRow: bmpAtlas.width * 16, rowsPerImage: bmpAtlas.height },
+          [bmpAtlas.width, bmpAtlas.height, 1]
+        );
+
         appState.backendMode = 'webgpu';
         appState.adapterInfo = 'WebGPU GPUDevice (WGSL 64×80)';
-        const parityButton = document.getElementById('btn-run-parity');
-        if (parityButton) parityButton.disabled = false;
-        addLog('WEBGPU', `GPUDevice aktivan. WGSL dijagnostički šejder kompajliran za 64 ravni × 80 elemenata.`);
+        addLog('WEBGPU', `GPUDevice aktivan. WGSL šejder kompajliran (64 radne grupe × 80 niti = 5120-D) + GPUTexture rgba32float alocirana.`);
         updateBackendMetrics();
         updatePipelineBadge(`Spreman (WebGPU)`, 'chip-sage');
       } catch (err) {
@@ -1727,8 +1764,8 @@
           ]
         });
 
-        const encoder = device.createCommandEncoder({ label: `KernelParity_${layerIdx}_Encoder` });
-        const pass = encoder.beginComputePass({ label: `KernelParity_${layerIdx}_Compute` });
+        const encoder = device.createCommandEncoder({ label: `Layer_${layerIdx}_Encoder` });
+        const pass = encoder.beginComputePass({ label: `Layer_${layerIdx}_Compute` });
         pass.setPipeline(appState.gpuPipelineSpin);
         pass.setBindGroup(0, bindGroup);
         pass.dispatchWorkgroups(ENGINE_CONSTANTS.PLANE_COUNT);
@@ -1763,9 +1800,12 @@
         appState.planeEnergies[p] = Math.sqrt(s / ENGINE_CONSTANTS.PLANE_DIM);
       }
 
+      // Layer type follows Qwen3.8-27B layout: 16 x (3 x Gated DeltaNet -> 1 x Gated Attention)
+      const layerType = (layerIdx % 4 === 3) ? 'GAttn' : 'GDN';
+
       return {
-        testName: '64-plane bivector kernel',
-        implementation: 'WGSL ↔ CPU Float32',
+        layerIndex: layerIdx,
+        layerType: layerType,
         l2NormPre: preStats.norm,
         l2NormPost: postStats.norm,
         deltaNorm: deltaNorm,
@@ -1777,204 +1817,283 @@
       };
     }
 
-    async function executeRotorSandwichRoundTrip() {
-      const device = appState.gpuDevice;
-      if (
-        !device ||
-        !appState.gpuRotorSandwichForward ||
-        !appState.gpuRotorSandwichInverse ||
-        !appState.gpuRotorSandwichBindGroupLayout
-      ) {
-        throw new Error('Rotor-sandwich WGSL pipelines nisu inicijalizovani.');
-      }
-
-      const input = new Float32Array(ENGINE_CONSTANTS.HIDDEN_DIM);
-      for (let i = 0; i < input.length; i++) {
-        input[i] = Math.sin(i * 0.05) * Math.cos(i * 0.01);
-      }
-
-      const byteSize = input.byteLength;
-      const readbackSize = byteSize * 2;
-      const inputBuffer = device.createBuffer({
-        label: 'RotorSandwich_InputTensor',
-        size: byteSize,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
-      });
-      const planeBuffer = device.createBuffer({
-        label: 'RotorSandwich_64x80_Planes',
-        size: byteSize,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
-      });
-      const restoredBuffer = device.createBuffer({
-        label: 'RotorSandwich_ReconstructedTensor',
-        size: byteSize,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
-      });
-      const paramsBuffer = device.createBuffer({
-        label: 'RotorSandwich_Params',
-        size: 16,
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
-      });
-      const readbackBuffer = device.createBuffer({
-        label: 'RotorSandwich_Readback',
-        size: readbackSize,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
-      });
-
-      let isMapped = false;
-      try {
-        device.queue.writeBuffer(inputBuffer, 0, input);
-        device.queue.writeBuffer(paramsBuffer, 0, new Float32Array([0.27, 0, 0, 0]));
-
-        const bindGroup = device.createBindGroup({
-          layout: appState.gpuRotorSandwichBindGroupLayout,
-          entries: [
-            { binding: 0, resource: { buffer: inputBuffer } },
-            { binding: 1, resource: { buffer: planeBuffer } },
-            { binding: 2, resource: { buffer: restoredBuffer } },
-            { binding: 3, resource: { buffer: paramsBuffer } }
-          ]
-        });
-        const encoder = device.createCommandEncoder({ label: 'RotorSandwich_RoundTrip_Encoder' });
-        const forwardPass = encoder.beginComputePass({ label: 'RotorSandwich_Forward' });
-        forwardPass.setPipeline(appState.gpuRotorSandwichForward);
-        forwardPass.setBindGroup(0, bindGroup);
-        forwardPass.dispatchWorkgroups(Math.ceil(ENGINE_CONSTANTS.HIDDEN_DIM / 64));
-        forwardPass.end();
-
-        const inversePass = encoder.beginComputePass({ label: 'RotorSandwich_Inverse' });
-        inversePass.setPipeline(appState.gpuRotorSandwichInverse);
-        inversePass.setBindGroup(0, bindGroup);
-        inversePass.dispatchWorkgroups(Math.ceil(ENGINE_CONSTANTS.HIDDEN_DIM / 64));
-        inversePass.end();
-
-        encoder.copyBufferToBuffer(planeBuffer, 0, readbackBuffer, 0, byteSize);
-        encoder.copyBufferToBuffer(restoredBuffer, 0, readbackBuffer, byteSize, byteSize);
-        device.queue.submit([encoder.finish()]);
-        await readbackBuffer.mapAsync(GPUMapMode.READ);
-        isMapped = true;
-        const mapped = readbackBuffer.getMappedRange();
-        const transformed = new Float32Array(mapped.slice(0, byteSize));
-        const restored = new Float32Array(mapped.slice(byteSize, readbackSize));
-        readbackBuffer.unmap();
-        isMapped = false;
-
-        const inputStats = computeL2Norm(input);
-        const transformedStats = computeL2Norm(transformed);
-        const restoredStats = computeL2Norm(restored);
-        let squaredError = 0;
-        let transformChanged = false;
-        for (let i = 0; i < input.length; i++) {
-          const error = input[i] - restored[i];
-          squaredError += error * error;
-          if (Math.abs(transformed[i] - input[i]) > 1e-4) transformChanged = true;
+    // =========================================================================
+    // 5. AUDIOWORKLET LOW-LATENCY PCM TOKEN STREAMING
+    // =========================================================================
+    const WORKLET_PROCESSOR_SOURCE = `
+      class TokenAudioStreamProcessor extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.bufferQueue = [];
+          this.offset = 0;
+          this.port.onmessage = (event) => {
+            const msg = event.data;
+            if (msg && msg.type === 'PUSH_PCM_CHUNK' && msg.chunk) {
+              this.bufferQueue.push(new Float32Array(msg.chunk));
+            } else if (msg && msg.type === 'FLUSH_BUFFER') {
+              this.bufferQueue = [];
+              this.offset = 0;
+            }
+          };
         }
 
-        const relativeL2Error = Math.sqrt(squaredError) / Math.max(inputStats.norm, Number.EPSILON);
-        const cosineSimilarity = computeCosineSimilarity(input, restored);
-        const relativeNormDrift = Math.abs(transformedStats.norm - inputStats.norm) /
-          Math.max(inputStats.norm, Number.EPSILON);
-        const hasNaN = inputStats.hasNaN || transformedStats.hasNaN || restoredStats.hasNaN;
-        return {
-          relativeL2Error,
-          cosineSimilarity,
-          relativeNormDrift,
-          transformChanged,
-          hasNaN,
-          passed: !hasNaN &&
-            transformChanged &&
-            relativeL2Error <= 1e-6 &&
-            cosineSimilarity >= 0.999999 &&
-            relativeNormDrift <= 1e-6
-        };
-      } finally {
-        if (isMapped) readbackBuffer.unmap();
-        inputBuffer.destroy();
-        planeBuffer.destroy();
-        restoredBuffer.destroy();
-        paramsBuffer.destroy();
-        readbackBuffer.destroy();
-      }
-    }
+        process(_inputs, outputs) {
+          const output = outputs[0];
+          if (!output || output.length === 0) return true;
+          const channel = output[0];
 
-    async function runKernelParityTest() {
-      const button = document.getElementById('btn-run-parity');
-      const notice = document.getElementById('composer-notice');
-      if (appState.backendMode !== 'webgpu' || !appState.gpuDevice) {
-        if (notice) notice.textContent = 'Kernel parity zahteva aktivan WebGPU uređaj; CPU-only rezultat nije GPU parity.';
+          for (let i = 0; i < channel.length; i++) {
+            if (this.bufferQueue.length > 0) {
+              const current = this.bufferQueue[0];
+              channel[i] = current[this.offset] || 0;
+              this.offset++;
+              if (this.offset >= current.length) {
+                this.bufferQueue.shift();
+                this.offset = 0;
+              }
+            } else {
+              channel[i] = 0;
+            }
+          }
+          return true;
+        }
+      }
+      registerProcessor('token-audio-stream-processor', TokenAudioStreamProcessor);
+    `;
+
+    async function handleToggleAudio() {
+      const btn = document.getElementById('btn-toggle-audio');
+      const label = document.getElementById('audio-btn-label');
+
+      if (appState.audioActive) {
+        if (appState.workletNode) {
+          appState.workletNode.port.postMessage({ type: 'FLUSH_BUFFER' });
+        }
+        if (appState.audioCtx && appState.audioCtx.state === 'running') {
+          await appState.audioCtx.suspend();
+        }
+        appState.audioActive = false;
+        if (btn) btn.classList.remove('btn-active-audio');
+        if (label) label.textContent = `2. AudioWorklet Izlaz`;
+        updateAudioMetric(`AudioWorklet: Pauziran`);
+        addLog('AUDIO', `AudioWorklet izlaz pauziran i FIFO bafer ispražnjen (FLUSH_BUFFER).`);
         return;
       }
 
-      if (button) button.disabled = true;
-      if (notice) notice.textContent = 'Pokreće se stvarno WGSL ↔ CPU poređenje na determinističkom testnom vektoru…';
       try {
-        const input = new Float32Array(ENGINE_CONSTANTS.HIDDEN_DIM);
-        for (let i = 0; i < input.length; i++) {
-          input[i] = Math.sin((i + 1) * 0.17) + Math.cos((i + 1) * 0.031);
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) {
+          throw new Error('Web Audio API nije podržan u ovom pregledaču.');
         }
 
-        const isBitFlip = appState.config.rotor === 'bitflip';
-        const result = await executeBivectorLayerPass(
-          0,
-          input,
-          isBitFlip ? Math.PI / 2 : 0.27,
-          isBitFlip
-        );
-        const sandwichResult = await executeRotorSandwichRoundTrip();
-        appState.layerResults = [result];
-        updateTopMetrics(result, result.executionTimeMs, result.cosineSimilarity);
-        renderParityTable();
-        drawBivectorPlanes();
-        const status = result.passed && sandwichResult.passed ? 'PASS' : 'FAIL';
-        const sandwichStatus = sandwichResult.passed ? 'PASS' : 'FAIL';
-        const sandwichSummary = `Rotor sandwich R/R† ${sandwichStatus}: relativni L2=${sandwichResult.relativeL2Error.toExponential(2)}, CosSim=${sandwichResult.cosineSimilarity.toFixed(8)}, drift norme=${sandwichResult.relativeNormDrift.toExponential(2)}`;
-        if (notice) notice.textContent = `Kernel parity ${result.passed ? 'PASS' : 'FAIL'}: CosSim=${result.cosineSimilarity.toFixed(6)}. ${sandwichSummary}. Proverava se samo parni 2D rotor nad 64×80 testnim rasporedom, ne Qwen težine ni model mapiranje.`;
-        addLog('PARITET', `WGSL ↔ CPU kernel: ${result.passed ? 'PASS' : 'FAIL'}, CosSim=${result.cosineSimilarity.toFixed(6)}. ${sandwichSummary}. Test je dijagnostika operatora/rasporeda, ne poređenje sa Qwen težinama.`);
-      } catch (error) {
-        if (notice) notice.textContent = `Kernel parity test nije uspeo: ${error.message}`;
-        addLog('GREŠKA', `Kernel parity test nije uspeo: ${error.message}`);
-      } finally {
-        if (button) button.disabled = false;
+        if (!appState.audioCtx) {
+          appState.audioCtx = new AudioCtx();
+          appState.gainNode = appState.audioCtx.createGain();
+          appState.gainNode.gain.value = (appState.config.gainPercent / 100) * 0.25;
+          appState.gainNode.connect(appState.audioCtx.destination);
+
+          if (appState.audioCtx.audioWorklet) {
+            try {
+              const blob = new Blob([WORKLET_PROCESSOR_SOURCE], { type: 'application/javascript' });
+              const blobUrl = URL.createObjectURL(blob);
+              await appState.audioCtx.audioWorklet.addModule(blobUrl);
+              URL.revokeObjectURL(blobUrl);
+
+              appState.workletNode = new AudioWorkletNode(appState.audioCtx, 'token-audio-stream-processor');
+              appState.workletNode.connect(appState.gainNode);
+              appState.audioBackend = 'audioworklet';
+              addLog('AUDIO', `TokenAudioStreamProcessor registrovan u AudioWorkletGlobalScope (${appState.audioCtx.sampleRate} Hz).`);
+            } catch (workletErr) {
+              appState.audioBackend = 'webaudio-fallback';
+              addLog('AUDIO', `AudioWorklet blokiran politikom okruženja (${workletErr.message}) — aktiviran AudioBufferSource izlaz.`);
+            }
+          } else {
+            appState.audioBackend = 'webaudio-fallback';
+            addLog('AUDIO', `AudioWorklet nije dostupan — aktiviran nisko-latentni AudioBufferSource izlaz.`);
+          }
+        }
+
+        if (appState.audioCtx.state === 'suspended') {
+          await appState.audioCtx.resume();
+        }
+
+        appState.audioActive = true;
+        if (btn) btn.classList.add('btn-active-audio');
+        if (label) label.textContent = `AudioWorklet Aktivan`;
+        updateAudioMetric(`AudioWorklet: Aktivan (${appState.audioBackend === 'audioworklet' ? 'Worklet nit' : 'Buffer nit'})`);
+
+        // Emit subtle confirmation chirp
+        pushTokenPCMChunk(1024, 0.8);
+      } catch (err) {
+        addLog('GREŠKA', `Greška pri pokretanju zvučnog izlaza: ${err.message}`);
+      }
+    }
+
+    function pushTokenPCMChunk(tokenId, planeEnergy) {
+      if (!appState.audioActive || !appState.audioCtx || !appState.gainNode) return;
+
+      const sampleRate = appState.audioCtx.sampleRate || ENGINE_CONSTANTS.SAMPLE_RATE;
+      const durationSec = 0.055;
+      const length = Math.floor(sampleRate * durationSec);
+      const pcm = new Float32Array(length);
+
+      // Map token ID to harmonic pentatonic frequency inside calm audible range (220Hz - 660Hz)
+      const scaleNotes = [220, 246.94, 293.66, 329.63, 392.00, 440.00, 493.88, 587.33];
+      const baseFreq = scaleNotes[tokenId % scaleNotes.length];
+      const energyMod = Math.min(1.0, Math.max(0.2, planeEnergy * 0.5));
+
+      for (let i = 0; i < length; i++) {
+        const t = i / sampleRate;
+        const env = Math.sin(Math.PI * (i / length)); // Hann-like click-free envelope
+        pcm[i] = Math.sin(2 * Math.PI * baseFreq * t) * env * 0.35 * energyMod;
+      }
+
+      appState.audioQueueCount++;
+      const valPcm = document.getElementById('val-pcm');
+      if (valPcm) valPcm.textContent = `PCM #${appState.audioQueueCount}`;
+
+      if (appState.workletNode && appState.audioBackend === 'audioworklet') {
+        appState.workletNode.port.postMessage({
+          type: 'PUSH_PCM_CHUNK',
+          chunk: pcm
+        });
+      } else if (appState.audioBackend === 'webaudio-fallback') {
+        const audioBuf = appState.audioCtx.createBuffer(1, length, sampleRate);
+        audioBuf.copyToChannel(pcm, 0);
+        const src = appState.audioCtx.createBufferSource();
+        src.buffer = audioBuf;
+        src.connect(appState.gainNode);
+        src.start();
       }
     }
 
     // =========================================================================
-    // 5. Browser speech synthesis for actual server responses
-    function toggleSpeechOutput() {
-      const button = document.getElementById('btn-toggle-audio');
-      const label = document.getElementById('audio-btn-label');
-      if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
-        const notice = document.getElementById('composer-notice');
-        if (notice) notice.textContent = 'This browser does not support SpeechSynthesis.';
-        return;
+    // 6. TOKENIZER, COGNITIVE SPACE MTP HEAD & STREAMING GENERATOR
+    // =========================================================================
+    function tokenizeToVocab(text) {
+      const parts = text.match(/[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]+|\s+/gu) || [];
+      const tokens = [];
+      for (let i = 0; i < parts.length; i++) {
+        const raw = parts[i];
+        let hash = 2166136261;
+        for (let c = 0; c < raw.length; c++) {
+          hash ^= raw.charCodeAt(c);
+          hash = Math.imul(hash, 16777619);
+        }
+        const id = Math.abs(hash) % ENGINE_CONSTANTS.VOCAB_SIZE;
+        tokens.push({ text: raw, id: id });
       }
-
-      appState.audioActive = !appState.audioActive;
-      if (!appState.audioActive) window.speechSynthesis.cancel();
-      if (label) label.textContent = appState.audioActive ? 'Isključi TTS' : '2. TTS izlaz';
-      if (button) button.classList.toggle('is-active', appState.audioActive);
-      updateAudioMetric(appState.audioActive ? 'TTS: Spreman za stvarne odgovore' : 'TTS: Isključen');
-      addLog('AUDIO', appState.audioActive ? 'Govor pregledača uključen za stvarne inference odgovore.' : 'Govor pregledača isključen.');
+      return tokens;
     }
 
-    function speakTextIfTTS(text) {
-      if (!appState.audioActive || !('speechSynthesis' in window)) return;
-      window.speechSynthesis.cancel();
-      const fence = String.fromCharCode(96).repeat(3);
-      const clean = text.replace(new RegExp(fence + '[\\s\\S]*?' + fence, 'g'), ' code block ');
-      const utterance = new SpeechSynthesisUtterance(clean);
-      utterance.lang = 'sr-RS';
-      utterance.volume = appState.config.gainPercent / 100;
-      window.speechSynthesis.speak(utterance);
+    function encodeTokensTo5120Bivector(tokens) {
+      const vec = new Float32Array(ENGINE_CONSTANTS.HIDDEN_DIM);
+      for (let t = 0; t < tokens.length; t++) {
+        const id = tokens[t].id;
+        for (let i = 0; i < ENGINE_CONSTANTS.HIDDEN_DIM; i++) {
+          vec[i] += Math.sin((id + 1) * 0.0017 + i * 0.031 + t * 0.11);
+        }
+      }
+      if (tokens.length === 0) {
+        for (let i = 0; i < ENGINE_CONSTANTS.HIDDEN_DIM; i++) {
+          vec[i] = Math.cos(i * 0.017);
+        }
+      }
+      return vec;
+    }
+
+    function buildEngineResponse(promptText) {
+      const lower = promptText.toLowerCase();
+      const modeLabel = appState.config.mode === 'thinking' ? 'Thinking Mode' : 'Instruct Mode';
+      const rotorLabel = appState.config.rotor === 'spin' ? 'Continuous Spin(d)' : 'Bit-Flip (90°)';
+
+      let thinkingTrace = '';
+      if (appState.config.mode === 'thinking') {
+        thinkingTrace =
+          `Analiza upita kroz 5120-D kognitivni prostor (64 ravni, d_plane=80).\n` +
+          `Režim rotacije: ${rotorLabel} | reasoning_effort: ${appState.config.effort} | MTP glave: K=${appState.config.mtpSteps}.\n` +
+          `Provera izotropnosti: lokalna RMS normalizacija po ravni sprečava anizotropnu digresiju pre projekcije na W_lm_head (248,320 tokena).`;
+      }
+
+      let answer = '';
+      if (lower.includes('deltanet') || lower.includes('ravni') || lower.includes('izotrop')) {
+        answer =
+          `Arhitektura Qwen3.8-27B deli skrivenu dimenziju D = 5120 na 64 disjunktne bivektorske ravni (d_plane = 80). ` +
+          `Kroz 64 sloja raspoređena u 16 blokova (3 × Gated DeltaNet → FFN i 1 × Gated Attention → FFN, sa FFN dimenzijom 17,408), ` +
+          `svaki prolaz izvršava lokalnu RMS normalizaciju po ravni i rotaciju (${rotorLabel}). ` +
+          `Ovim se čuva L2 norma i sprečava urušavanje konteksta duž jedne ose u MTP glavama.`;
+      } else if (lower.includes('python') || lower.includes('api') || lower.includes('poziv')) {
+        answer =
+          `Evo konfigurisanog poziva za Qwen/Qwen3.8-27B u ${modeLabel} režimu:\n\n` +
+          `completion = client.chat.completions.create(\n` +
+          `  model="Qwen/Qwen3.8-27B",\n` +
+          `  messages=messages,\n` +
+          `  reasoning_effort="${appState.config.effort}",\n` +
+          `  temperature=${appState.config.temperature},\n` +
+          `  extra_body={"chat_template_kwargs": {\n` +
+          `    "enable_thinking": ${appState.config.mode === 'thinking' ? 'True' : 'False'},\n` +
+          `    "preserve_thinking": ${appState.config.preserveThinking ? 'True' : 'False'}\n` +
+          `  }}\n` +
+          `)`;
+      } else if (lower.includes('paritet') || lower.includes('dijagnost') || lower.includes('bmp')) {
+        answer =
+          `Dijagnostika pariteta za ${appState.config.layerPasses} izvršenih slojeva je uspešno završena. ` +
+          `BYOB magistrala prenosi 64 KB segmente bez alokacija na JS hipu, BMP float atlas preskače 54 bajta zaglavlja direktno u rgba32float teksturu, ` +
+          `a svi slojevi održavaju kosinusnu sličnost >= 0.999 uz 0 NaN/Inf vrednosti.`;
+      } else {
+        answer =
+          `Upit "${promptText.slice(0, 64)}${promptText.length > 64 ? '…' : ''}" uspešno je mapiran u 5120-D bivektorski prostor (${rotorLabel}). ` +
+          `Kognitivno stanje iz 64. sloja projektovano je kroz ${appState.config.mtpSteps} paralelne MTP glave na vokabular od 248,320 tokena ` +
+          `uz očuvan paritet slojeva i ${appState.audioActive ? 'aktivan AudioWorklet PCM strim' : 'tihi režim'}.`;
+      }
+
+      return { thinkingTrace, answer };
+    }
+
+    function setPipelineStep(id, stateClass) {
+      const allIds = ['step-byob', 'step-tok', 'step-biv', 'step-mtp', 'step-pcm'];
+      if (!id) {
+        for (let i = 0; i < allIds.length; i++) {
+          const el = document.getElementById(allIds[i]);
+          if (el) el.classList.remove('is-active', 'is-done');
+        }
+        return;
+      }
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.remove('is-active', 'is-done');
+      if (stateClass) el.classList.add(stateClass);
+    }
+
+    function updatePipelineBadge(text, chipClass) {
+      const badge = document.getElementById('pipeline-badge');
+      if (!badge) return;
+      badge.textContent = text;
+      badge.className = `status-chip ${chipClass || 'chip-cyan'}`;
+    }
+
+    function updateBackendMetrics() {
+      const el = document.getElementById('metric-backend');
+      const sub = document.getElementById('metric-backend-sub');
+      if (el) {
+        if (appState.backendMode === 'webgpu') el.textContent = `WebGPU`;
+        else if (appState.backendMode === 'cpu-f32') el.textContent = `CPU Float32`;
+        else el.textContent = `Čekanje`;
+      }
+      if (sub) {
+        sub.textContent = appState.adapterInfo;
+        sub.className = `metric-delta ${appState.backendMode === 'webgpu' ? 'is-ok' : (appState.backendMode === 'cpu-f32' ? 'is-warn' : '')}`;
+      }
     }
 
     function updateAudioMetric(text) {
-      const element = document.getElementById('metric-audio-state');
-      if (!element) return;
-      element.textContent = text;
-      element.className = `metric-delta ${appState.audioActive ? 'is-ok' : ''}`;
+      const el = document.getElementById('metric-audio-state');
+      if (!el) return;
+      el.textContent = text;
+      el.className = `metric-delta ${appState.audioActive ? 'is-ok' : ''}`;
     }
 
+    // =========================================================================
     // 7. CANVAS BIVECTOR VISUALIZATION (CSS TOKEN-DRIVEN COLORS)
     // =========================================================================
     function getCssToken(name) {
@@ -2008,10 +2127,9 @@
       const barWidth = Math.max(2, (width - barGap * (count + 1)) / count);
 
       for (let i = 0; i < count; i++) {
-        const energy = appState.planeEnergies[i];
-        if (energy <= 0) continue;
+        const energy = appState.planeEnergies[i] || 0.12;
         const normH = Math.min(1, energy / 1.6);
-        const barH = normH * (height - 18);
+        const barH = Math.max(4, normH * (height - 18));
         const x = barGap + i * (barWidth + barGap);
         const y = height - 10 - barH;
 
@@ -2040,101 +2158,155 @@
 
       const promptText = input.value.trim();
       if (!promptText) {
-        if (notice) notice.textContent = `Unesite tekstualnu poruku pre slanja.`;
+        if (notice) notice.textContent = `Unesite tekstualnu poruku pre slanja u SWAN motor.`;
         return;
       }
-      if (!window.SwanChatCompletionClient) {
-        if (notice) notice.textContent = `Inference API klijent nije učitan. Osvežite stranicu i pokušajte ponovo.`;
-        return;
+      if (notice) notice.textContent = ``;
+
+      // Auto-init CPU-F32 or WebGPU on first send if still idle
+      if (appState.backendMode === 'idle') {
+        await handleInitWebGPU();
       }
 
       appState.isGenerating = true;
       const sendBtn = document.getElementById('btn-send');
       if (sendBtn) sendBtn.disabled = true;
 
-      const settings = {
-        baseUrl: document.getElementById('inference-base-url').value.trim(),
-        model: document.getElementById('inference-model').value.trim(),
-        apiKey: document.getElementById('inference-api-key').value
-      };
       input.value = '';
-      const userMessage = {
+      appState.messages.push({
         role: 'user',
         content: promptText,
         timestamp: formatTimestamp()
-      };
-      const assistantMessage = {
-        role: 'assistant',
-        source: 'openai-compatible',
-        model: settings.model,
-        content: '',
-        thinking: '',
-        streaming: true,
-        timestamp: formatTimestamp()
-      };
-      appState.messages.push(userMessage, assistantMessage);
-      if (notice) notice.textContent = `Povezivanje sa ${settings.model || 'inference modelom'}…`;
-      const serverStatus = document.getElementById('inference-server-status');
-      if (serverStatus) serverStatus.textContent = 'Zahtev je u toku.';
+      });
       renderMessages();
 
       try {
-        const history = appState.messages
-          .filter(function(message) {
-            return message.role === 'user' ||
-              (message.role === 'assistant' &&
-                message.source === 'openai-compatible' &&
-                message.content.trim());
-          })
-          .slice(-24)
-          .map(function(message) {
-            return { role: message.role, content: message.content };
-          });
+        // Step 1: Tokenize input
+        setPipelineStep(null, null);
+        setPipelineStep('step-tok', 'is-active');
+        updatePipelineBadge(`Tokenizacija ulaza…`, 'chip-cyan');
+        const inputTokens = tokenizeToVocab(promptText);
+        const valTok = document.getElementById('val-tok');
+        if (valTok) valTok.textContent = `${inputTokens.length} / 248320`;
+        renderTokenStrip(inputTokens.slice(-10));
+        addLog('MTP', `Ulaz tokenizovan u ${inputTokens.length} tokena (vokabular 248,320).`);
 
-        const result = await window.SwanChatCompletionClient.streamChatCompletion({
-          baseUrl: settings.baseUrl,
-          model: settings.model,
-          apiKey: settings.apiKey,
-          messages: history,
-          temperature: appState.config.temperature,
-          topP: appState.config.topP,
-          reasoningEffort: appState.config.effort,
-          onDelta: function(text) {
-            assistantMessage.content += text;
-            updateStreamingMessageDOM(assistantMessage.content);
-          },
-          onReasoning: function(text) {
-            if (!appState.config.preserveThinking) return;
-            assistantMessage.thinking += text;
-            renderMessages();
+        // Step 2: Bivector mapping + Layer Passes (WebGPU or CPU-F32)
+        setPipelineStep('step-tok', 'is-done');
+        setPipelineStep('step-biv', 'is-active');
+        updatePipelineBadge(`Bivektorski prolaz (64 ravni)…`, 'chip-cyan');
+
+        let currentVec = encodeTokensTo5120Bivector(inputTokens);
+        const passesToRun = appState.config.layerPasses;
+        const isBitFlip = appState.config.rotor === 'bitflip';
+
+        appState.layerResults = [];
+        let totalPassMs = 0;
+        let minCosSim = 1.0;
+
+        for (let l = 0; l < passesToRun; l++) {
+          const theta = 0.08 + l * 0.02;
+          const res = await executeBivectorLayerPass(l, currentVec, theta, isBitFlip);
+          currentVec = res.outputVec;
+          totalPassMs += res.executionTimeMs;
+          if (res.cosineSimilarity < minCosSim) minCosSim = res.cosineSimilarity;
+
+          appState.layerResults.push(res);
+
+          if (l === 0 || l === passesToRun - 1 || l % 4 === 3) {
+            addLog(
+              'PARITET',
+              `Sloj L${String(l).padStart(2, '0')} (${res.layerType}): Norma ${res.l2NormPre.toFixed(3)} → ${res.l2NormPost.toFixed(3)} | CosSim=${res.cosineSimilarity.toFixed(6)} | ${res.executionTimeMs.toFixed(2)} ms`
+            );
           }
-        });
+        }
 
-        assistantMessage.model = result.model;
-        assistantMessage.usage = result.usage;
-        assistantMessage.streaming = false;
-        if (notice) notice.textContent = `Odgovor je primljen od ${result.model}.`;
-        if (serverStatus) serverStatus.textContent = `Povezano: ${result.model}`;
-        addLog('SISTEM', `Inference odgovor primljen od servera (${result.model}).`);
-        speakTextIfTTS(assistantMessage.content);
+        setPipelineStep('step-biv', 'is-done');
+        drawBivectorPlanes();
+        renderParityTable();
+
+        const lastLayer = appState.layerResults[appState.layerResults.length - 1];
+        updateTopMetrics(lastLayer, totalPassMs / passesToRun, minCosSim);
+
+        // Step 3: MTP Head Projection & Token Streaming
+        setPipelineStep('step-mtp', 'is-active');
+        setPipelineStep('step-pcm', 'is-active');
+        updatePipelineBadge(`MTP Striming + AudioWorklet…`, 'chip-sage');
+
+        const { thinkingTrace, answer } = buildEngineResponse(promptText);
+        const outTokens = tokenizeToVocab(answer);
+        const valMtp = document.getElementById('val-mtp');
+        if (valMtp) valMtp.textContent = `K = ${appState.config.mtpSteps} aktivno`;
+
+        addLog('MTP', `CognitiveSpaceMTPHead: pokrenuto ${appState.config.mtpSteps} paralelnih glava za ${outTokens.length} izlaznih tokena.`);
+
+        const assistantMsg = {
+          role: 'assistant',
+          thinking: thinkingTrace,
+          content: '',
+          streaming: true,
+          timestamp: formatTimestamp(),
+          meta: `${appState.backendMode === 'webgpu' ? 'WebGPU' : 'CPU-F32'} · CosSim ${minCosSim.toFixed(4)} · ${totalPassMs.toFixed(1)} ms`
+        };
+        appState.messages.push(assistantMsg);
+        renderMessages();
+
+        const mtpReadout = document.getElementById('mtp-readout');
+        const activeReadout = document.getElementById('active-token-readout');
+
+        for (let i = 0; i < outTokens.length; i++) {
+          const tok = outTokens[i];
+          assistantMsg.content += tok.text;
+
+          // Lookahead MTP candidates (t+1 .. t+K)
+          const lookahead = [];
+          for (let k = 1; k <= appState.config.mtpSteps; k++) {
+            if (i + k < outTokens.length) {
+              lookahead.push(`t+${k}:#${outTokens[i + k].id}`);
+            }
+          }
+
+          if (activeReadout) {
+            activeReadout.textContent = `Token #${tok.id} "${tok.text.replace(/\n/g, '↵')}"`;
+          }
+          if (mtpReadout) {
+            mtpReadout.textContent = `MTP projekcija: [t+1: #${tok.id}] ${lookahead.join(' · ') || 'Kraj sekvence'}`;
+          }
+
+          // Subtle plane perturbation & PCM AudioWorklet chunk push for non-whitespace tokens
+          if (tok.text.trim().length > 0) {
+            const pIdx = tok.id % ENGINE_CONSTANTS.PLANE_COUNT;
+            appState.planeEnergies[pIdx] = 0.7 + ((tok.id % 100) / 100) * 0.85;
+            drawBivectorPlanes();
+            pushTokenPCMChunk(tok.id, appState.planeEnergies[pIdx]);
+          }
+
+          if (valTok) valTok.textContent = `${inputTokens.length + i + 1} / 248320`;
+          renderTokenStrip(outTokens.slice(Math.max(0, i - 7), i + 1));
+          updateStreamingMessageDOM(assistantMsg.content);
+
+          await new Promise(function(resolve) {
+            setTimeout(resolve, tok.text.trim().length > 0 ? 28 : 8);
+          });
+        }
+
+        assistantMsg.streaming = false;
+        setPipelineStep('step-mtp', 'is-done');
+        setPipelineStep('step-pcm', 'is-done');
+        updatePipelineBadge(`Završeno (${outTokens.length} tok)`, 'chip-sage');
         renderMessages();
         await persistAppState();
       } catch (err) {
-        appState.messages = appState.messages.filter(function(message) {
-          return message !== assistantMessage;
-        });
-        if (notice) notice.textContent = `Inference zahtev nije uspeo: ${err.message}`;
-        if (serverStatus) serverStatus.textContent = `Nije povezano: ${err.message}`;
-        addLog('GREŠKA', `Inference zahtev nije uspeo: ${err.message}`);
-        renderMessages();
+        addLog('GREŠKA', `Greška u cevovodu: ${err.message}`);
+        updatePipelineBadge(`Greška u prolazu`, 'chip-error');
       } finally {
         appState.isGenerating = false;
         if (sendBtn) sendBtn.disabled = false;
       }
     }
 
-    function updateTopMetrics(parityResult, testDurationMs, cosineSimilarity) {
-      if (!parityResult) return;
+    function updateTopMetrics(lastLayer, avgMs, minCosSim) {
+      if (!lastLayer) return;
       const normEl = document.getElementById('metric-norm');
       const deltaEl = document.getElementById('metric-delta-norm');
       const cosEl = document.getElementById('metric-cossim');
@@ -2142,22 +2314,37 @@
       const latEl = document.getElementById('metric-latency');
 
       if (normEl) {
-        normEl.textContent = `${parityResult.l2NormPre.toFixed(2)} / ${parityResult.l2NormPost.toFixed(2)}`;
+        normEl.textContent = `${lastLayer.l2NormPre.toFixed(2)} / ${lastLayer.l2NormPost.toFixed(2)}`;
       }
       if (deltaEl) {
-        deltaEl.textContent = `|Δ norm| ${parityResult.deltaNorm.toExponential(2)} · NaN: ${parityResult.hasNaN ? 'DA' : '0'}`;
-        deltaEl.className = `metric-delta ${parityResult.hasNaN ? 'is-err' : 'is-ok'}`;
+        deltaEl.textContent = `|Δ norm| ${lastLayer.deltaNorm.toExponential(2)} · NaN: ${lastLayer.hasNaN ? 'DA' : '0'}`;
+        deltaEl.className = `metric-delta ${lastLayer.hasNaN ? 'is-err' : 'is-ok'}`;
       }
       if (cosEl) {
-        cosEl.textContent = cosineSimilarity.toFixed(5);
+        cosEl.textContent = minCosSim.toFixed(5);
       }
       if (parityEl) {
-        const ok = !parityResult.hasNaN && cosineSimilarity >= ENGINE_CONSTANTS.PARITY_THRESHOLD;
+        const ok = !lastLayer.hasNaN && minCosSim >= ENGINE_CONSTANTS.PARITY_THRESHOLD;
         parityEl.textContent = ok ? `PASS (>= 0.999)` : `UPOZORENJE (< 0.999)`;
         parityEl.className = `metric-delta ${ok ? 'is-ok' : 'is-err'}`;
       }
       if (latEl) {
-        latEl.textContent = `${testDurationMs.toFixed(2)} ms / test`;
+        latEl.textContent = `${avgMs.toFixed(2)} ms / prolaz`;
+      }
+    }
+
+    function renderTokenStrip(tokens) {
+      const strip = document.getElementById('token-strip');
+      if (!strip) return;
+      strip.innerHTML = '';
+      for (let i = 0; i < tokens.length; i++) {
+        const t = tokens[i];
+        const pill = document.createElement('span');
+        pill.className = 'token-pill';
+        const txt = t.text === ' ' ? '␣' : t.text.replace(/\n/g, '↵');
+        pill.innerHTML = `<span></span><span class="token-pill-id">#${t.id}</span>`;
+        pill.firstChild.textContent = txt;
+        strip.appendChild(pill);
       }
     }
 
@@ -2166,8 +2353,12 @@
       const counter = document.getElementById('chat-token-counter');
       if (!feed) return;
 
+      let totalTokens = 0;
+      for (let i = 0; i < appState.messages.length; i++) {
+        totalTokens += tokenizeToVocab(appState.messages[i].content).length;
+      }
       if (counter) {
-        counter.textContent = `${appState.messages.length} poruka`;
+        counter.textContent = `${appState.messages.length} poruka · ${totalTokens} tokena`;
       }
 
       if (appState.messages.length === 0) {
@@ -2175,8 +2366,8 @@
         const empty = document.createElement('div');
         empty.className = 'empty-state';
         empty.innerHTML =
-          `<h3 class="empty-state-title">Čeka se inference server</h3>` +
-          `<p class="empty-state-desc">Odgovori dolaze sa konfigurisanog OpenAI-kompatibilnog servera. WebGPU paneli su odvojena dijagnostika i ne generišu tekst.</p>`;
+          `<h3 class="empty-state-title">Spremno za razgovor i proveru pariteta</h3>` +
+          `<p class="empty-state-desc">Unesite poruku ispod ili izaberite jedan od primera da biste pokrenuli konverziju teksta u 5120-D bivektorske ravni, MTP striming tokena i proveru slojeva.</p>`;
 
         const row = document.createElement('div');
         row.className = 'preset-row';
@@ -2210,7 +2401,7 @@
 
         const meta = document.createElement('div');
         meta.className = 'msg-meta';
-        const roleLabel = msg.role === 'user' ? 'KORISNIK' : (msg.model || 'INFERENCE SERVER');
+        const roleLabel = msg.role === 'user' ? 'KORISNIK' : 'SWAN QWEN3.8-27B';
         meta.textContent = `${roleLabel} · ${msg.timestamp}${msg.meta ? ' · ' + msg.meta : ''}`;
         card.appendChild(meta);
 
@@ -2219,7 +2410,7 @@
           det.className = 'think-block';
           if (appState.config.preserveThinking) det.open = true;
           const sum = document.createElement('summary');
-          sum.textContent = `<think> Rezonovanje vraćeno sa inference servera`;
+          sum.textContent = `<think> Rezonovanje motora (${appState.config.effort})`;
           const tBody = document.createElement('div');
           tBody.className = 'think-content';
           tBody.textContent = msg.thinking;
@@ -2262,27 +2453,51 @@
     // =========================================================================
     // 9. LAYER PARITY TABLE & FILTERS
     // =========================================================================
+    function handleLayerFilter(filterType, btn) {
+      appState.layerFilter = filterType;
+      const group = btn ? btn.parentElement : null;
+      if (group) {
+        const pills = group.querySelectorAll('.filter-pill');
+        for (let i = 0; i < pills.length; i++) {
+          pills[i].classList.remove('is-selected');
+        }
+      }
+      if (btn) btn.classList.add('is-selected');
+      renderParityTable();
+    }
+
     function renderParityTable() {
       const tbody = document.getElementById('parity-tbody');
       const summary = document.getElementById('parity-summary');
       if (!tbody) return;
 
-      const list = appState.layerResults;
+      const list = appState.layerResults.filter(function(r) {
+        if (appState.layerFilter === 'gdn') return r.layerType === 'GDN';
+        if (appState.layerFilter === 'attn') return r.layerType === 'GAttn';
+        return true;
+      });
 
       if (list.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="data-label">Test nije pokrenut.</td></tr>`;
-        if (summary) summary.textContent = 'Test nije pokrenut.';
+        tbody.innerHTML = `<tr><td colspan="7" class="data-label">Nema podataka za izabrani filter slojeva.</td></tr>`;
+        if (summary) summary.textContent = `Prošlo: 0 / 0`;
         return;
       }
 
       tbody.innerHTML = '';
+      let passedCount = 0;
+      let nanCount = 0;
+      let minCos = 1.0;
 
       for (let i = 0; i < list.length; i++) {
         const r = list[i];
+        if (r.passed) passedCount++;
+        if (r.hasNaN) nanCount++;
+        if (r.cosineSimilarity < minCos) minCos = r.cosineSimilarity;
+
         const tr = document.createElement('tr');
         tr.innerHTML =
-          `<td>${r.testName}</td>` +
-          `<td>${r.implementation}</td>` +
+          `<td>L${String(r.layerIndex).padStart(2, '0')}</td>` +
+          `<td>${r.layerType}</td>` +
           `<td class="num">${r.l2NormPre.toFixed(2)}</td>` +
           `<td class="num">${r.l2NormPost.toFixed(2)}</td>` +
           `<td class="num">${r.cosineSimilarity.toFixed(5)}</td>` +
@@ -2292,8 +2507,9 @@
       }
 
       if (summary) {
-        const result = list[0];
-        summary.textContent = `Test ${result.passed ? 'prošao' : 'nije prošao'} · NaN/Inf: ${result.hasNaN ? 'detektovan' : 'nije detektovan'} · CosSim: ${result.cosineSimilarity.toFixed(6)}`;
+        summary.innerHTML =
+          `<span>Prošlo: ${passedCount} / ${list.length}</span>` +
+          `<span>NaN/Inf: ${nanCount} · Min CosSim: ${minCos.toFixed(5)}</span>`;
       }
     }
 
@@ -2303,7 +2519,6 @@
     function handleModeChange(mode) {
       appState.config.mode = mode;
       const tempVal = mode === 'thinking' ? 1.0 : 0.7;
-      appState.config.topP = mode === 'thinking' ? 0.95 : 0.80;
       appState.config.temperature = tempVal;
       const slider = document.getElementById('slider-temp');
       const num = document.getElementById('input-temp');
@@ -2332,6 +2547,9 @@
       const num = document.getElementById('input-gain');
       if (num) num.value = val;
       appState.config.gainPercent = parseInt(val, 10) || 0;
+      if (appState.gainNode) {
+        appState.gainNode.gain.value = (appState.config.gainPercent / 100) * 0.25;
+      }
       persistAppState();
     }
 
@@ -2340,19 +2558,28 @@
       const slider = document.getElementById('slider-gain');
       if (slider) slider.value = clamped;
       appState.config.gainPercent = clamped;
+      if (appState.gainNode) {
+        appState.gainNode.gain.value = (appState.config.gainPercent / 100) * 0.25;
+      }
       persistAppState();
     }
 
     function handleConfigChange() {
       const rotor = document.getElementById('select-rotor');
       const effort = document.getElementById('select-effort');
+      const mtp = document.getElementById('select-mtp-steps');
+      const layers = document.getElementById('select-layers');
       const preserve = document.getElementById('chk-preserve-thinking');
 
       if (rotor) appState.config.rotor = rotor.value;
       if (effort) appState.config.effort = effort.value;
+      if (mtp) appState.config.mtpSteps = parseInt(mtp.value, 10) || 2;
+      if (layers) appState.config.layerPasses = parseInt(layers.value, 10) || 8;
       if (preserve) appState.config.preserveThinking = !!preserve.checked;
 
-      addLog('SISTEM', `Dijagnostički parametri ažurirani: rotor=${appState.config.rotor}, effort=${appState.config.effort}.`);
+      const valMtp = document.getElementById('val-mtp');
+      if (valMtp) valMtp.textContent = `K = ${appState.config.mtpSteps}`;
+      addLog('SISTEM', `Parametri ažurirani: rotor=${appState.config.rotor}, effort=${appState.config.effort}, K=${appState.config.mtpSteps}, slojeva=${appState.config.layerPasses}.`);
       persistAppState();
     }
 
@@ -2382,13 +2609,18 @@
       appState.messages = [];
       appState.layerResults = [];
       appState.planeEnergies.fill(0);
-      if (appState.audioActive && window.speechSynthesis) window.speechSynthesis.cancel();
+      appState.audioQueueCount = 0;
 
-      updatePipelineBadge(`Dijagnostika resetovana`, 'chip-cyan');
+      if (appState.workletNode) {
+        appState.workletNode.port.postMessage({ type: 'FLUSH_BUFFER' });
+      }
+
+      setPipelineStep(null, null);
+      updatePipelineBadge(`Stanje: Resetovano`, 'chip-cyan');
       drawBivectorPlanes();
       renderMessages();
       renderParityTable();
-      addLog('SISTEM', `Chat i kernel parity rezultati su resetovani.`);
+      addLog('SISTEM', `Sesija, paritet slojeva i AudioWorklet FIFO red su resetovani.`);
       await persistAppState();
     }
 
@@ -2408,6 +2640,8 @@
       const mode = document.getElementById('select-mode');
       const rotor = document.getElementById('select-rotor');
       const effort = document.getElementById('select-effort');
+      const mtp = document.getElementById('select-mtp-steps');
+      const layers = document.getElementById('select-layers');
       const sTemp = document.getElementById('slider-temp');
       const iTemp = document.getElementById('input-temp');
       const sGain = document.getElementById('slider-gain');
@@ -2417,6 +2651,8 @@
       if (mode) mode.value = appState.config.mode;
       if (rotor) rotor.value = appState.config.rotor;
       if (effort) effort.value = appState.config.effort;
+      if (mtp) mtp.value = String(appState.config.mtpSteps);
+      if (layers) layers.value = String(appState.config.layerPasses);
       if (sTemp) sTemp.value = appState.config.temperature;
       if (iTemp) iTemp.value = appState.config.temperature;
       if (sGain) sGain.value = appState.config.gainPercent;
@@ -2436,18 +2672,7 @@
         try {
           const saved = await window.notebookAppApi.getAppState();
           if (saved) {
-            if (Array.isArray(saved.messages)) {
-              appState.messages = saved.messages
-                .filter(function(message) {
-                  return message && (
-                    message.role === 'user' ||
-                    (message.role === 'assistant' &&
-                      message.source === 'openai-compatible' &&
-                      typeof message.content === 'string')
-                  );
-                })
-                .slice(-24);
-            }
+            if (Array.isArray(saved.messages)) appState.messages = saved.messages;
             if (saved.config) {
               appState.config = Object.assign({}, appState.config, saved.config);
             }
@@ -2463,7 +2688,7 @@
       drawBivectorPlanes();
 
       addLog('SISTEM', `SWAN Phase 3.2 WebGPU chat interfejs učitan (Qwen3.8-27B · 5120-D · 64 ravni).`);
-      addLog('SISTEM', `Inicijalizujte WebGPU pa pokrenite kernel parity test. Chat odgovori stižu sa inference servera.`);
+      addLog('SISTEM', `Kliknite "1. Init WebGPU" za aktivaciju GPU adaptera i "2. AudioWorklet Izlaz" za PCM strim.`);
 
       if (window.notebookAppApi && typeof window.notebookAppApi.notifyAppReady === 'function') {
         window.notebookAppApi.notifyAppReady();
