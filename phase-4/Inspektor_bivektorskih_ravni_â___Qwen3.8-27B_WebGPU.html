@@ -757,11 +757,14 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           Učitaj .swan / .bmp
         </button>
+        <button type="button" class="btn" id="btn-load-all-layers" onclick="loadAllLayerBmpsFromServer()">
+          Učitaj svih 64 sloja u GPU
+        </button>
         <button type="button" class="btn" onclick="exportTelemetryCSV()">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Izvezi izveštaj (CSV)
         </button>
-        <input type="file" id="file-loader-input" class="sr-only" accept=".swan,.bmp,.bin" onchange="handleBinaryFileLoad(this)">
+        <input type="file" id="file-loader-input" class="sr-only" accept=".swan,.bmp,.bin" multiple onchange="handleBinaryFileLoad(this)">
       </div>
     </header>
 
@@ -769,6 +772,7 @@
     <div id="engine-banner" class="inline-notice chip-cyan" role="status" aria-live="polite">
       <span id="engine-banner-text">Režim rada: Float32 deterministički emulator spreman (kliknite „Inicijalizuj WebGPU“ za hardverski WGSL kompjutski prolaz).</span>
       <span id="file-source-label">Izvor tenzora: Qwen3.8-27B sintetisani sloj</span>
+      <span id="gpu-layer-status">GPU slojevi: 0/64</span>
     </div>
 
     <!-- KPI traka -->
@@ -1107,6 +1111,11 @@
       var refTensor = new Float32Array(HIDDEN_DIM);
       var preNormL2 = 71.554;
       var uploadedBaseTensor = null;
+      var uploadedLayerTensors = new Array(LAYER_COUNT);
+      var uploadedLayerNames = new Array(LAYER_COUNT);
+      var gpuLayerBuffers = new Map();
+      var gpuLayerByteLengths = new Array(LAYER_COUNT).fill(0);
+      var layerLoadInProgress = false;
       var layerAudit = new Array(LAYER_COUNT);
       var hoverCell = { plane: 0, elem: 0 };
       var autoSpinRaf = 0;
@@ -1200,15 +1209,21 @@
       }
 
       function buildLocalFromReference() {
-        if (uploadedBaseTensor && uploadedBaseTensor.length >= HIDDEN_DIM) {
+        var activeLayerTensor = uploadedLayerTensors[state.layer] || uploadedBaseTensor;
+        if (activeLayerTensor && activeLayerTensor.length >= HIDDEN_DIM) {
           for (var u = 0; u < HIDDEN_DIM; u++) {
-            localTensor[u] = uploadedBaseTensor[u];
+            localTensor[u] = activeLayerTensor[u];
+          }
+          if (uploadedLayerTensors[state.layer]) {
+            state.sourceLabel = 'BMP sloj ' + state.layer + ': ' + uploadedLayerNames[state.layer];
           }
         } else {
           for (var i = 0; i < HIDDEN_DIM; i++) {
             localTensor[i] = refTensor[i];
           }
         }
+        var sourceLabel = document.getElementById('file-source-label');
+        if (sourceLabel) sourceLabel.textContent = 'Izvor tenzora: ' + state.sourceLabel;
 
         if (state.scenario === 'anisotropic' || !state.useRMSNorm) {
           // Simulate anisotropic drift along specific planes if RMSNorm is disabled or anisotropic scenario selected
@@ -2556,6 +2571,7 @@
       window.initWebGPU = async function () {
         var banner = document.getElementById('engine-banner');
         var bannerTxt = document.getElementById('engine-banner-text');
+        if (gpuCtx.device && state.webgpuReady) return;
         if (!navigator.gpu) {
           state.webgpuReady = false;
           state.webgpuLabel = 'Float32 CPU ogledalo';
@@ -2570,6 +2586,23 @@
           if (!adapter) throw new Error('GPU adapter nije pronađen.');
           var device = await adapter.requestDevice();
           gpuCtx.device = device;
+          device.lost.then(function (info) {
+            if (gpuCtx.device !== device) return;
+            gpuCtx.device = null;
+            gpuCtx.pipelineSpin = null;
+            gpuCtx.pipelineFlip = null;
+            state.webgpuReady = false;
+            state.webgpuLabel = 'Float32 CPU ogledalo';
+            gpuLayerBuffers.clear();
+            gpuLayerByteLengths.fill(0);
+            updateLayerBufferStatus();
+            var lostMessage = 'WebGPU uređaj je izgubljen; GPU slojevi više nisu dostupni.';
+            if (info.message) lostMessage += ' ' + info.message;
+            var layerStatus = document.getElementById('gpu-layer-status');
+            if (layerStatus) layerStatus.textContent = lostMessage;
+            appendLog(lostMessage, 'err');
+            updateDashboardUI();
+          });
 
           var wgslCode =
             '@group(0) @binding(0) var<storage, read_write> planes : array<f32>;\n' +
@@ -2616,6 +2649,11 @@
           await executeWebGPUKernel(1);
           updateDashboardUI();
         } catch (e) {
+          var failedDevice = gpuCtx.device;
+          gpuCtx.device = null;
+          gpuCtx.pipelineSpin = null;
+          gpuCtx.pipelineFlip = null;
+          if (failedDevice) failedDevice.destroy();
           state.webgpuReady = false;
           state.webgpuLabel = 'Float32 CPU ogledalo';
           if (banner) banner.className = 'inline-notice chip-warn';
@@ -2700,24 +2738,279 @@
         appendLog('WebGPU WGSL prolaz (' + passes + '×) završen za ' + state.lastLatencyMs.toFixed(2) + ' ms.', 'ok');
       }
 
-      // .swan & Float32 .bmp file loader
+      function getLayerIndexFromBmpName(fileName) {
+        var match = /^layer_(\d+)_(\d+)\.bmp$/i.exec(fileName);
+        if (!match || match[1] !== match[2]) return null;
+        var layerIndex = Number(match[1]);
+        return Number.isInteger(layerIndex) && layerIndex >= 0 && layerIndex < LAYER_COUNT
+          ? layerIndex
+          : null;
+      }
+
+      function updateLayerBufferStatus() {
+        var totalBytes = 0;
+        for (var i = 0; i < gpuLayerByteLengths.length; i++) {
+          totalBytes += gpuLayerByteLengths[i];
+        }
+        var status = document.getElementById('gpu-layer-status');
+        if (status) {
+          status.textContent = 'GPU slojevi: ' + gpuLayerBuffers.size + '/' + LAYER_COUNT +
+            ' · ' + (totalBytes / (1024 * 1024)).toFixed(1) + ' MiB';
+        }
+      }
+
+      async function ensureGpuForLayerLoad() {
+        if (!gpuCtx.device || !state.webgpuReady) {
+          await window.initWebGPU();
+        }
+        if (!gpuCtx.device || !state.webgpuReady) {
+          throw new Error('WebGPU nije dostupan; slojevi nisu poslati u GPU.');
+        }
+      }
+
+      async function uploadLayerBmpBuffer(layerIndex, fileName, bitmap) {
+        if (!gpuCtx.device || !state.webgpuReady) {
+          throw new Error('WebGPU uređaj nije aktivan.');
+        }
+        if (bitmap.byteLength < 54) {
+          throw new Error(fileName + ' je prekratak da bi sadržao BMP zaglavlje.');
+        }
+
+        var header = new DataView(bitmap);
+        var signature = header.getUint16(0, true);
+        var declaredFileSize = header.getUint32(2, true);
+        var pixelOffset = header.getUint32(10, true);
+        var dibHeaderSize = header.getUint32(14, true);
+        var width = header.getInt32(18, true);
+        var height = Math.abs(header.getInt32(22, true));
+        var bitDepth = header.getUint16(28, true);
+        var compression = header.getUint32(30, true);
+        var payloadBytes = bitmap.byteLength - pixelOffset;
+        var expectedPayloadBytes = width * height * 4;
+
+        if (signature !== 0x4D42 || declaredFileSize !== bitmap.byteLength) {
+          throw new Error(fileName + ' nema validan BMP potpis ili veličinu.');
+        }
+        if (dibHeaderSize !== 40 || pixelOffset !== 54) {
+          throw new Error(fileName + ' nema podržano 40-bajtno BMP zaglavlje.');
+        }
+        if (
+          width <= 0 ||
+          height <= 0 ||
+          !Number.isSafeInteger(expectedPayloadBytes) ||
+          bitDepth !== 32 ||
+          compression !== 0
+        ) {
+          throw new Error(fileName + ' nije nekomprimovani Float32 BMP sa validnim dimenzijama.');
+        }
+        if (
+          payloadBytes !== expectedPayloadBytes ||
+          payloadBytes % Float32Array.BYTES_PER_ELEMENT !== 0
+        ) {
+          throw new Error(fileName + ' payload dužina ne odgovara dimenzijama.');
+        }
+        if (
+          payloadBytes > gpuCtx.device.limits.maxStorageBufferBindingSize ||
+          payloadBytes > gpuCtx.device.limits.maxBufferSize
+        ) {
+          throw new Error(fileName + ' prelazi maksimalnu veličinu WebGPU storage bafera.');
+        }
+
+        var payload = new Uint8Array(bitmap, pixelOffset, payloadBytes);
+        var candidateBuffer = null;
+        try {
+          candidateBuffer = gpuCtx.device.createBuffer({
+            label: 'Qwen3.8 layer ' + layerIndex + ' · ' + fileName,
+            size: payloadBytes,
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+          });
+          gpuCtx.device.queue.writeBuffer(candidateBuffer, 0, payload);
+          await gpuCtx.device.queue.onSubmittedWorkDone();
+
+          var previousBuffer = gpuLayerBuffers.get(layerIndex);
+          if (previousBuffer) previousBuffer.destroy();
+          gpuLayerBuffers.set(layerIndex, candidateBuffer);
+          candidateBuffer = null;
+
+          var sampleCount = Math.min(HIDDEN_DIM, payloadBytes / Float32Array.BYTES_PER_ELEMENT);
+          var sample = new Float32Array(
+            bitmap.slice(pixelOffset, pixelOffset + sampleCount * Float32Array.BYTES_PER_ELEMENT)
+          );
+          var layerTensor = new Float32Array(HIDDEN_DIM);
+          for (var i = 0; i < HIDDEN_DIM; i++) {
+            layerTensor[i] = sample[i % sample.length];
+          }
+          uploadedLayerTensors[layerIndex] = layerTensor;
+          uploadedLayerNames[layerIndex] = fileName;
+          gpuLayerByteLengths[layerIndex] = payloadBytes;
+          updateLayerBufferStatus();
+
+          if (state.layer === layerIndex) {
+            generateLayerReference(layerIndex);
+            buildLocalFromReference();
+            updateDashboardUI();
+          }
+
+          return payloadBytes;
+        } catch (error) {
+          if (candidateBuffer) candidateBuffer.destroy();
+          throw error;
+        }
+      }
+
+      window.loadAllLayerBmpsFromServer = async function () {
+        if (layerLoadInProgress) return;
+        layerLoadInProgress = true;
+        var button = document.getElementById('btn-load-all-layers');
+        var status = document.getElementById('gpu-layer-status');
+        if (button) button.disabled = true;
+
+        try {
+          await ensureGpuForLayerLoad();
+          var catalogUrl = new URL('./', window.location.href);
+          var bitmapDirectoryUrl = new URL('./model-bitmaps/', window.location.href);
+          var catalogResponse = await fetch(catalogUrl);
+          if (!catalogResponse.ok) {
+            throw new Error('BMP katalog nije dostupan (HTTP ' + catalogResponse.status + ').');
+          }
+
+          var catalogDocument = new DOMParser().parseFromString(await catalogResponse.text(), 'text/html');
+          var layerModels = new Array(LAYER_COUNT).fill(null);
+          var links = catalogDocument.querySelectorAll('a[href]');
+          for (var i = 0; i < links.length; i++) {
+            var href = links[i].getAttribute('href');
+            if (!href) continue;
+            var url = new URL(href, catalogUrl);
+            if (
+              url.origin !== window.location.origin ||
+              !url.pathname.startsWith(bitmapDirectoryUrl.pathname)
+            ) {
+              continue;
+            }
+
+            var match = /\/layer_(\d+)_(\d+)\.bmp$/i.exec(url.pathname);
+            if (!match || match[1] !== match[2]) continue;
+            var layerIndex = Number(match[1]);
+            if (
+              !Number.isInteger(layerIndex) ||
+              layerIndex < 0 ||
+              layerIndex >= LAYER_COUNT ||
+              layerModels[layerIndex]
+            ) {
+              continue;
+            }
+            layerModels[layerIndex] = {
+              name: 'layer_' + layerIndex + '_' + layerIndex + '.bmp',
+              url: url.href
+            };
+          }
+
+          if (layerModels.some(function (model) { return !model; })) {
+            throw new Error('BMP katalog ne sadrži svih 64 sloja (0–63).');
+          }
+
+          for (var layer = 0; layer < LAYER_COUNT; layer++) {
+            if (gpuLayerBuffers.has(layer)) continue;
+            var model = layerModels[layer];
+            if (status) status.textContent = 'Učitavanje sloja ' + (layer + 1) + '/64: ' + model.name + '…';
+            var response = await fetch(model.url, { cache: 'force-cache' });
+            if (!response.ok) {
+              throw new Error(model.name + ' nije preuzet (HTTP ' + response.status + ').');
+            }
+            var bitmap = await response.arrayBuffer();
+            await uploadLayerBmpBuffer(layer, model.name, bitmap);
+          }
+
+          var totalBytes = gpuLayerByteLengths.reduce(function (sum, bytes) { return sum + bytes; }, 0);
+          if (status) {
+            status.textContent = 'Svih 64 sloja su u GPU memoriji (' + (totalBytes / (1024 * 1024)).toFixed(1) + ' MiB).';
+          }
+          var bannerTxt = document.getElementById('engine-banner-text');
+          if (bannerTxt) {
+            bannerTxt.textContent = '64 BMP sloja ostaju u GPU memoriji; Inspector koristi prvih 5120 vrednosti izabranog sloja za dijagnostiku.';
+          }
+          appendLog('Svih 64 BMP sloja učitana su u odvojene WebGPU storage bafere (' + (totalBytes / (1024 * 1024)).toFixed(1) + ' MiB).', 'ok');
+        } catch (err) {
+          var message = 'Učitavanje 64 sloja stalo na ' + gpuLayerBuffers.size + '/64: ' + err.message +
+            '. Već učitani baferi su sačuvani; ponovite pokušaj za nedostajuće slojeve.';
+          if (status) status.textContent = message;
+          appendLog(message, 'err');
+        } finally {
+          layerLoadInProgress = false;
+          if (button) button.disabled = false;
+        }
+      };
+
+      // .swan and Float32 .bmp file loader
       window.triggerFileUpload = function () {
         var inp = document.getElementById('file-loader-input');
         if (inp) inp.click();
       };
 
       window.handleBinaryFileLoad = async function (inputEl) {
-        if (!inputEl || !inputEl.files || !inputEl.files[0]) return;
-        var file = inputEl.files[0];
+        if (!inputEl || !inputEl.files || inputEl.files.length === 0) return;
+        if (layerLoadInProgress) {
+          appendLog('Sačekajte da se završi trenutno učitavanje GPU slojeva.', 'warn');
+          inputEl.value = '';
+          return;
+        }
+
+        var files = Array.from(inputEl.files);
         try {
+          var layerFiles = [];
+          for (var fileIndex = 0; fileIndex < files.length; fileIndex++) {
+            var layerIndex = getLayerIndexFromBmpName(files[fileIndex].name);
+            if (layerIndex !== null) layerFiles.push({ file: files[fileIndex], layerIndex: layerIndex });
+          }
+
+          if (layerFiles.length > 0) {
+            if (layerFiles.length !== files.length) {
+              throw new Error('Za grupno učitavanje izaberite samo layer_0_0.bmp do layer_63_63.bmp.');
+            }
+            var selectedLayers = new Set();
+            for (var selectedIndex = 0; selectedIndex < layerFiles.length; selectedIndex++) {
+              if (selectedLayers.has(layerFiles[selectedIndex].layerIndex)) {
+                throw new Error('Izabrani BMP fajlovi sadrže dupliran broj sloja.');
+              }
+              selectedLayers.add(layerFiles[selectedIndex].layerIndex);
+            }
+
+            layerLoadInProgress = true;
+            var loadButton = document.getElementById('btn-load-all-layers');
+            if (loadButton) loadButton.disabled = true;
+            await ensureGpuForLayerLoad();
+            for (var loadIndex = 0; loadIndex < layerFiles.length; loadIndex++) {
+              var entry = layerFiles[loadIndex];
+              var status = document.getElementById('gpu-layer-status');
+              if (status) {
+                status.textContent = 'Učitavanje lokalnog sloja ' + (entry.layerIndex + 1) + '/64: ' + entry.file.name + '…';
+              }
+              await uploadLayerBmpBuffer(entry.layerIndex, entry.file.name, await entry.file.arrayBuffer());
+            }
+            appendLog('Učitano je ' + layerFiles.length + ' lokalnih BMP slojeva. GPU baferi prethodno učitanih slojeva su sačuvani.', 'ok');
+            return;
+          }
+
+          if (files.length > 1) {
+            throw new Error('Više fajlova odjednom podržano je za layer_0_0.bmp do layer_63_63.bmp.');
+          }
+
+          var file = files[0];
           var buf = await file.arrayBuffer();
           var dv = new DataView(buf);
           var loadedFloats = null;
 
-          if (file.name.toLowerCase().endsWith('.bmp') && buf.byteLength > 54 && dv.getUint16(0, true) === 0x424D) {
+          if (file.name.toLowerCase().endsWith('.bmp')) {
+            if (buf.byteLength < 54 || dv.getUint16(0, true) !== 0x424D) {
+              throw new Error('BMP zaglavlje nije validno.');
+            }
             var pixelOffset = dv.getUint32(10, true);
-            var available = Math.floor((buf.byteLength - pixelOffset) / 4);
-            loadedFloats = new Float32Array(buf, pixelOffset, Math.min(HIDDEN_DIM, available));
+            if (pixelOffset < 54 || pixelOffset > buf.byteLength) {
+              throw new Error('BMP offset piksela je van opsega fajla.');
+            }
+            var available = Math.floor((buf.byteLength - pixelOffset) / Float32Array.BYTES_PER_ELEMENT);
+            var valueCount = Math.min(HIDDEN_DIM, available);
+            loadedFloats = new Float32Array(buf.slice(pixelOffset, pixelOffset + valueCount * Float32Array.BYTES_PER_ELEMENT));
             appendLog('BMPFloat32 učitan (' + file.name + '): preskočeno ' + pixelOffset + 'B zaglavlja, učitano ' + loadedFloats.length + ' vrednosti.', 'ok');
           } else if (file.name.toLowerCase().endsWith('.swan') && buf.byteLength > 16) {
             // SWAN.ksy: magic + header_len (u32 at offset 4 or 8) + JSON catalog + f32 payload
@@ -2740,15 +3033,17 @@
               uploadedBaseTensor[i] = loadedFloats[i % loadedFloats.length];
             }
             state.sourceLabel = file.name;
-            var elSrc = document.getElementById('file-source-label');
-            if (elSrc) elSrc.textContent = 'Izvor tenzora: ' + file.name;
             buildLocalFromReference();
             updateDashboardUI();
           }
         } catch (err) {
           appendLog('Greška pri čitanju binarnog fajla: ' + err.message, 'err');
+        } finally {
+          layerLoadInProgress = false;
+          inputEl.value = '';
+          var loadButton = document.getElementById('btn-load-all-layers');
+          if (loadButton) loadButton.disabled = false;
         }
-        inputEl.value = '';
       };
 
       window.exportTelemetryCSV = function () {

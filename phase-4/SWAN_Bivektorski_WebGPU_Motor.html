@@ -1231,6 +1231,9 @@
             <button type="button" id="btn-load-model-bmp" class="btn btn-primary btn-compact" onclick="loadSelectedModelBmp()" disabled>
               Učitaj BMP u GPU
             </button>
+            <button type="button" id="btn-load-all-layer-bmps" class="btn btn-secondary btn-compact" onclick="loadAllLayerBmps()" disabled>
+              Učitaj svih 64 sloja
+            </button>
           </div>
           <p id="model-bmp-status" class="inline-notice model-bmp-help" role="status" aria-live="polite">
             Učitava se katalog BMP modela...
@@ -1258,6 +1261,7 @@
             <div class="metric-tile">
               <span class="data-label">BMP Float32 buffer</span>
               <span id="metric-bmp-chunks" class="metric-value">0 blokova</span>
+              <span id="metric-bmp-loaded-layers" class="metric-sub">Slojevi u GPU: 0/64</span>
               <span id="metric-backpressure" class="metric-sub">Backpressure: prohodan</span>
             </div>
           </div>
@@ -1429,8 +1433,8 @@
     let workletNode = null;
     let lastAudioTriggerTime = 0;
     let gpuDevice = null;
-    let loadedModelBuffer = null;
-    let loadedModelBmp = null;
+    const loadedModelBuffers = new Map();
+    const loadedModelInfo = new Map();
     let modelBmpCatalog = [];
     let modelBmpLoadInProgress = false;
 
@@ -1703,6 +1707,7 @@
       const adapterEl = document.getElementById('metric-adapter');
       const subEl = document.getElementById('metric-adapter-sub');
 
+      if (gpuDevice) return;
       if (navigator.gpu && typeof navigator.gpu.requestAdapter === 'function') {
         try {
           const adapter = await navigator.gpu.requestAdapter();
@@ -1712,6 +1717,28 @@
               const info = adapter.info || {};
               const label = info.architecture || info.vendor || 'WebGPU GPU Uređaj';
               gpuDevice = device;
+              device.lost.then((lossInfo) => {
+                if (gpuDevice !== device) return;
+                gpuDevice = null;
+                loadedModelBuffers.clear();
+                loadedModelInfo.clear();
+                updateLoadedModelBmpMetrics();
+                appState.webgpu.status = 'emulated';
+                const webgpuChip = document.getElementById('webgpu-status-chip');
+                if (webgpuChip) {
+                  webgpuChip.textContent = 'GPU uređaj izgubljen';
+                  webgpuChip.className = 'status-chip status-muted';
+                }
+                const chip = document.getElementById('byob-status-chip');
+                if (chip) {
+                  chip.textContent = 'GPU uređaj izgubljen';
+                  chip.className = 'status-chip status-muted';
+                }
+                const status = document.getElementById('model-bmp-status');
+                if (status) {
+                  status.textContent = `WebGPU uređaj je izgubljen${lossInfo.message ? `: ${lossInfo.message}` : ''}. GPU baferi slojeva više nisu dostupni.`;
+                }
+              });
               appState.webgpu.status = 'hardware';
               appState.webgpu.adapterName = label;
               if (chip) {
@@ -1743,6 +1770,7 @@
     async function loadModelBmpCatalog() {
       const select = document.getElementById('select-model-bmp');
       const loadButton = document.getElementById('btn-load-model-bmp');
+      const loadAllButton = document.getElementById('btn-load-all-layer-bmps');
       const status = document.getElementById('model-bmp-status');
       const catalogUrl = new URL('./', window.location.href);
       const bitmapDirectoryUrl = new URL('./model-bitmaps/', window.location.href);
@@ -1793,7 +1821,8 @@
         select.value = defaultModel.url;
         select.disabled = false;
         loadButton.disabled = false;
-        status.textContent = `Pronađeno ${modelBmpCatalog.length} BMP fajlova. Učitava se samo izabrani fajl.`;
+        loadAllButton.disabled = false;
+        status.textContent = `Pronađeno ${modelBmpCatalog.length} BMP fajlova. Izaberite jedan ili učitajte svih 64 sloja.`;
       } catch (error) {
         console.error('BMP catalog load failed:', error);
         select.replaceChildren();
@@ -1801,6 +1830,8 @@
         option.value = '';
         option.textContent = 'BMP katalog nije dostupan';
         select.appendChild(option);
+        loadButton.disabled = true;
+        loadAllButton.disabled = true;
         status.textContent = `Greška pri učitavanju BMP kataloga: ${error.message}`;
         const chip = document.getElementById('byob-status-chip');
         if (chip) {
@@ -1810,9 +1841,128 @@
       }
     }
 
+    function getLayerModelIndex(name) {
+      const match = /^layer_(\d+)_(\d+)\.bmp$/i.exec(name);
+      if (!match || match[1] !== match[2]) return null;
+      const index = Number(match[1]);
+      return Number.isInteger(index) && index >= 0 && index < 64 ? index : null;
+    }
+
+    function getLoadedLayerCount() {
+      let count = 0;
+      for (const info of loadedModelInfo.values()) {
+        if (info.layerIndex !== null) count += 1;
+      }
+      return count;
+    }
+
+    function updateLoadedModelBmpMetrics() {
+      let totalBytes = 0;
+      for (const info of loadedModelInfo.values()) totalBytes += info.byteLength;
+
+      appState.byob.bmpBlocks = Math.ceil(totalBytes / (64 * 1024));
+      const bmpMetric = document.getElementById('metric-bmp-chunks');
+      const layerMetric = document.getElementById('metric-bmp-loaded-layers');
+      if (bmpMetric) bmpMetric.textContent = `${appState.byob.bmpBlocks} blokova`;
+      if (layerMetric) {
+        layerMetric.textContent = `Slojevi u GPU: ${getLoadedLayerCount()}/64 · ${(totalBytes / (1024 * 1024)).toFixed(1)} MiB`;
+      }
+    }
+
+    async function fetchAndUploadModelBmp(model) {
+      const bitmapDirectoryUrl = new URL('./model-bitmaps/', window.location.href);
+      const modelUrl = new URL(model.url);
+      if (
+        modelUrl.origin !== window.location.origin ||
+        !modelUrl.pathname.startsWith(bitmapDirectoryUrl.pathname) ||
+        !/\.bmp$/i.test(modelUrl.pathname)
+      ) {
+        throw new Error('BMP URL nije u dozvoljenom direktorijumu model-bitmaps/.');
+      }
+
+      const response = await fetch(modelUrl, { cache: 'force-cache' });
+      if (!response.ok) {
+        throw new Error(`Preuzimanje nije uspelo (HTTP ${response.status}).`);
+      }
+
+      const bitmap = await response.arrayBuffer();
+      if (bitmap.byteLength < 54) {
+        throw new Error('Fajl je prekratak da bi sadržao BMP zaglavlje.');
+      }
+
+      const header = new DataView(bitmap);
+      const signature = header.getUint16(0, true);
+      const declaredFileSize = header.getUint32(2, true);
+      const pixelOffset = header.getUint32(10, true);
+      const dibHeaderSize = header.getUint32(14, true);
+      const width = header.getInt32(18, true);
+      const rawHeight = header.getInt32(22, true);
+      const bitDepth = header.getUint16(28, true);
+      const compression = header.getUint32(30, true);
+      const height = Math.abs(rawHeight);
+
+      if (signature !== 0x4D42) throw new Error('BMP potpis nije važeći.');
+      if (declaredFileSize !== bitmap.byteLength) throw new Error('BMP veličina ne odgovara zaglavlju.');
+      if (dibHeaderSize !== 40 || pixelOffset !== 54) throw new Error('BMP zaglavlje nije podržani 40-bajtni format.');
+      if (width <= 0 || height <= 0 || !Number.isSafeInteger(width * height * 4)) {
+        throw new Error('BMP dimenzije nisu važeće.');
+      }
+      if (bitDepth !== 32 || compression !== 0) {
+        throw new Error('Očekivan je nekomprimovani 32-bitni BMP Float32 payload.');
+      }
+
+      const payloadBytes = bitmap.byteLength - pixelOffset;
+      if (
+        payloadBytes !== width * height * 4 ||
+        payloadBytes % Float32Array.BYTES_PER_ELEMENT !== 0
+      ) {
+        throw new Error('BMP payload dužina ne odgovara dimenzijama i Float32 vrednostima.');
+      }
+      if (
+        payloadBytes > gpuDevice.limits.maxStorageBufferBindingSize ||
+        payloadBytes > gpuDevice.limits.maxBufferSize
+      ) {
+        throw new Error(`BMP payload (${payloadBytes} B) prelazi GPU limit bafera.`);
+      }
+
+      const payload = new Uint8Array(bitmap, pixelOffset, payloadBytes);
+      let candidateBuffer = null;
+      try {
+        candidateBuffer = gpuDevice.createBuffer({
+          label: `SWAN BMP ${model.name}`,
+          size: payloadBytes,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+        });
+        gpuDevice.queue.writeBuffer(candidateBuffer, 0, payload);
+        await gpuDevice.queue.onSubmittedWorkDone();
+
+        const layerIndex = getLayerModelIndex(model.name);
+        const previousBuffer = loadedModelBuffers.get(model.name);
+        if (previousBuffer) previousBuffer.destroy();
+        loadedModelBuffers.set(model.name, candidateBuffer);
+        candidateBuffer = null;
+
+        const info = {
+          name: model.name,
+          layerIndex,
+          width,
+          height,
+          floatCount: payloadBytes / Float32Array.BYTES_PER_ELEMENT,
+          byteLength: payloadBytes
+        };
+        loadedModelInfo.set(model.name, info);
+        updateLoadedModelBmpMetrics();
+        return info;
+      } catch (error) {
+        if (candidateBuffer) candidateBuffer.destroy();
+        throw error;
+      }
+    }
+
     async function loadSelectedModelBmp() {
       const select = document.getElementById('select-model-bmp');
       const loadButton = document.getElementById('btn-load-model-bmp');
+      const loadAllButton = document.getElementById('btn-load-all-layer-bmps');
       const status = document.getElementById('model-bmp-status');
       const chip = document.getElementById('byob-status-chip');
 
@@ -1831,103 +1981,97 @@
       modelBmpLoadInProgress = true;
       select.disabled = true;
       loadButton.disabled = true;
+      loadAllButton.disabled = true;
       status.textContent = `Preuzima se i proverava ${selectedModel.name}...`;
       if (chip) {
         chip.textContent = 'Učitavanje BMP-a';
         chip.className = 'status-chip status-cyan';
       }
 
-      let candidateBuffer = null;
       try {
-        const bitmapDirectoryUrl = new URL('./model-bitmaps/', window.location.href);
-        const modelUrl = new URL(selectedModel.url);
-        if (
-          modelUrl.origin !== window.location.origin ||
-          !modelUrl.pathname.startsWith(bitmapDirectoryUrl.pathname) ||
-          !/\.bmp$/i.test(modelUrl.pathname)
-        ) {
-          throw new Error('BMP URL nije u dozvoljenom direktorijumu model-bitmaps/.');
-        }
-
-        const response = await fetch(modelUrl, { cache: 'force-cache' });
-        if (!response.ok) {
-          throw new Error(`Preuzimanje nije uspelo (HTTP ${response.status}).`);
-        }
-
-        const bitmap = await response.arrayBuffer();
-        if (bitmap.byteLength < 54) {
-          throw new Error('Fajl je prekratak da bi sadržao BMP zaglavlje.');
-        }
-
-        const header = new DataView(bitmap);
-        const signature = header.getUint16(0, true);
-        const declaredFileSize = header.getUint32(2, true);
-        const pixelOffset = header.getUint32(10, true);
-        const dibHeaderSize = header.getUint32(14, true);
-        const width = header.getInt32(18, true);
-        const rawHeight = header.getInt32(22, true);
-        const bitDepth = header.getUint16(28, true);
-        const compression = header.getUint32(30, true);
-        const height = Math.abs(rawHeight);
-        const payloadBytes = bitmap.byteLength - pixelOffset;
-        const expectedPayloadBytes = width * height * 4;
-
-        if (signature !== 0x4D42) throw new Error('BMP potpis nije važeći.');
-        if (declaredFileSize !== bitmap.byteLength) throw new Error('BMP veličina ne odgovara zaglavlju.');
-        if (dibHeaderSize !== 40 || pixelOffset !== 54) throw new Error('BMP zaglavlje nije podržani 40-bajtni format.');
-        if (width <= 0 || height <= 0 || !Number.isSafeInteger(expectedPayloadBytes)) {
-          throw new Error('BMP dimenzije nisu važeće.');
-        }
-        if (bitDepth !== 32 || compression !== 0) {
-          throw new Error('Očekivan je nekomprimovani 32-bitni BMP Float32 payload.');
-        }
-        if (payloadBytes !== expectedPayloadBytes || payloadBytes % Float32Array.BYTES_PER_ELEMENT !== 0) {
-          throw new Error('BMP payload dužina ne odgovara dimenzijama i Float32 vrednostima.');
-        }
-        if (payloadBytes > gpuDevice.limits.maxStorageBufferBindingSize) {
-          throw new Error(`BMP payload (${payloadBytes} B) prelazi GPU limit bafera (${gpuDevice.limits.maxStorageBufferBindingSize} B).`);
-        }
-
-        const payload = new Uint8Array(bitmap, pixelOffset, payloadBytes);
-        candidateBuffer = gpuDevice.createBuffer({
-          label: `SWAN BMP ${selectedModel.name}`,
-          size: payloadBytes,
-          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
-        });
-        gpuDevice.queue.writeBuffer(candidateBuffer, 0, payload);
-        await gpuDevice.queue.onSubmittedWorkDone();
-
-        if (loadedModelBuffer) loadedModelBuffer.destroy();
-        loadedModelBuffer = candidateBuffer;
-        candidateBuffer = null;
-        loadedModelBmp = {
-          name: selectedModel.name,
-          width,
-          height,
-          floatCount: payloadBytes / Float32Array.BYTES_PER_ELEMENT,
-          byteLength: payloadBytes
-        };
-
-        appState.byob.bmpBlocks = Math.ceil(payloadBytes / (64 * 1024));
-        const bmpMetric = document.getElementById('metric-bmp-chunks');
-        if (bmpMetric) bmpMetric.textContent = `${appState.byob.bmpBlocks} blokova`;
-        status.textContent = `${selectedModel.name}: ${width} × ${height}, ${loadedModelBmp.floatCount.toLocaleString()} Float32 vrednosti učitano u WebGPU STORAGE bafer. Odgovori u chatu su i dalje simulirani.`;
+        const info = await fetchAndUploadModelBmp(selectedModel);
+        status.textContent = `${selectedModel.name}: ${info.width} × ${info.height}, ${info.floatCount.toLocaleString()} Float32 vrednosti učitano u WebGPU STORAGE bafer. Slojevi se zadržavaju zajedno; chat odgovori su simulirani.`;
         if (chip) {
-          chip.textContent = 'BMP učitan u GPU';
+          chip.textContent = `Slojevi u GPU: ${getLoadedLayerCount()}/64`;
           chip.className = 'status-chip status-sage';
         }
       } catch (error) {
-        if (candidateBuffer) candidateBuffer.destroy();
         console.error(`BMP load failed for ${selectedModel.name}:`, error);
         status.textContent = `Greška pri učitavanju ${selectedModel.name}: ${error.message}`;
         if (chip) {
-          chip.textContent = loadedModelBmp ? 'Prethodni BMP ostaje učitan' : 'BMP nije učitan';
-          chip.className = `status-chip ${loadedModelBmp ? 'status-sage' : 'status-muted'}`;
+          chip.textContent = `Slojevi u GPU: ${getLoadedLayerCount()}/64`;
+          chip.className = `status-chip ${loadedModelBuffers.size ? 'status-sage' : 'status-muted'}`;
         }
       } finally {
         modelBmpLoadInProgress = false;
         select.disabled = false;
         loadButton.disabled = false;
+        loadAllButton.disabled = false;
+      }
+    }
+
+    async function loadAllLayerBmps() {
+      const select = document.getElementById('select-model-bmp');
+      const loadButton = document.getElementById('btn-load-model-bmp');
+      const loadAllButton = document.getElementById('btn-load-all-layer-bmps');
+      const status = document.getElementById('model-bmp-status');
+      const chip = document.getElementById('byob-status-chip');
+
+      if (modelBmpLoadInProgress) return;
+      if (!gpuDevice) {
+        status.textContent = 'Prvo kliknite „Inicijalizuj WebGPU“ da biste zadržali svih 64 sloja u GPU memoriji.';
+        return;
+      }
+
+      const layerModels = modelBmpCatalog
+        .map((model) => ({ model, layerIndex: getLayerModelIndex(model.name) }))
+        .filter((entry) => entry.layerIndex !== null)
+        .sort((a, b) => a.layerIndex - b.layerIndex);
+      if (
+        layerModels.length !== 64 ||
+        layerModels.some((entry, index) => entry.layerIndex !== index)
+      ) {
+        status.textContent = `Katalog nema kompletan skup slojeva 0–63 (pronađeno ${layerModels.length}).`;
+        return;
+      }
+
+      modelBmpLoadInProgress = true;
+      select.disabled = true;
+      loadButton.disabled = true;
+      loadAllButton.disabled = true;
+      if (chip) {
+        chip.textContent = `Slojevi u GPU: ${getLoadedLayerCount()}/64`;
+        chip.className = 'status-chip status-cyan';
+      }
+
+      try {
+        for (const entry of layerModels) {
+          if (loadedModelBuffers.has(entry.model.name)) continue;
+          status.textContent = `Učitavanje sloja ${entry.layerIndex + 1}/64: ${entry.model.name}…`;
+          await fetchAndUploadModelBmp(entry.model);
+          if (chip) chip.textContent = `Slojevi u GPU: ${getLoadedLayerCount()}/64`;
+        }
+
+        const totalBytes = Array.from(loadedModelInfo.values())
+          .filter((info) => info.layerIndex !== null)
+          .reduce((sum, info) => sum + info.byteLength, 0);
+        status.textContent = `Svih 64 sloja su učitana i ostaju u GPU memoriji (${(totalBytes / (1024 * 1024)).toFixed(1)} MiB). Ovaj demo ih još ne koristi za inference; chat odgovori su simulirani.`;
+        if (chip) {
+          chip.textContent = '64/64 slojeva u GPU';
+          chip.className = 'status-chip status-sage';
+        }
+      } catch (error) {
+        console.error('Loading all model layers failed:', error);
+        status.textContent = `Učitavanje je stalo na ${getLoadedLayerCount()}/64 slojeva: ${error.message}. Već učitani baferi ostaju u GPU memoriji; ponovite pokušaj za nedostajuće slojeve.`;
+        if (chip) {
+          chip.textContent = `Slojevi u GPU: ${getLoadedLayerCount()}/64`;
+          chip.className = 'status-chip status-amber';
+        }
+      } finally {
+        modelBmpLoadInProgress = false;
+        select.disabled = false;
+        loadButton.disabled = false;
+        loadAllButton.disabled = false;
       }
     }
 
