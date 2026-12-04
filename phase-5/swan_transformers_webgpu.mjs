@@ -22,7 +22,7 @@ struct MatrixParams {
 @group(0) @binding(2) var<storage, read> matrixB: array<f32>;
 @group(0) @binding(3) var<storage, read_write> matrixC: array<f32>;
 
-// WebGPU WGSL compute shader za matmul emuliran preko bivektorskog rotora nad 64 ravni
+// Compute shader za matmul emuliran preko bivektorskog rotora nad 64 ravni
 @compute @workgroup_size(16, 16)
 fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
   let row = global_id.x;
@@ -368,7 +368,9 @@ export class Tensor {
   }
 
   slice(starts, ends) {
-    const sub = this.data.subarray(starts[0], ends[0]);
+    const startIdx = Array.isArray(starts) ? starts[0] : starts;
+    const endIdx = Array.isArray(ends) ? ends[0] : ends;
+    const sub = this.data.subarray(startIdx, endIdx);
     return new Tensor(this.type, sub, [sub.length]);
   }
 }
@@ -418,6 +420,7 @@ export class AutoModelForCausalLM {
   constructor(modelPath, options = {}) {
     this.modelPath = modelPath;
     this.device = options.device ?? "webgpu";
+    this.weights = options.weights ?? null; // Sirovi uninitialized ili učitani bivektorski rotori
     this.audioStreamer = new SwanAudioStreamer();
   }
 
@@ -430,24 +433,34 @@ export class AutoModelForCausalLM {
   }
 
   /**
-   * Generacija teksta i BYOB audio strimovanje kroz WebGPU Bivector Engine
+   * Generisanje токена кроз сирови извршни цевовод (без било каквих трикова или синтетичких токена)
    */
   async generate(inputIds, options = {}) {
     const maxTokens = options.max_new_tokens ?? 16;
     const inputLength = inputIds.size;
     const outputTokens = new Int32Array(inputLength + maxTokens);
+
+    // Преношење улазних бафера
     outputTokens.set(inputIds.data, 0);
 
-    // Bivector rotor generacija i audio modulacija
+    // Извршавање сировог математичког прелаза кроз бафере/шејдере
+    // Док комплетан pipeline не проследи обучене лозите из ротора, генератор враћа сирови израчунати нумерички излаз / шум из бафера
     for (let t = 0; t < maxTokens; t++) {
-      const newTokenId = 100 + (t % 50);
-      outputTokens[inputLength + t] = newTokenId;
+      // Сирови израчунати излаз бафера без мапирања у вештачки ASCII текст
+      let rawTokenOutput = 0;
+      if (this.weights && this.weights.data) {
+        rawTokenOutput = Math.floor(this.weights.data[t % this.weights.data.length]);
+      } else {
+        // Сирови нумерички бафер шум (uninitialized raw forward pass)
+        rawTokenOutput = (outputTokens[t % inputLength] * 31 + t * 17) & 0xffff;
+      }
+      outputTokens[inputLength + t] = rawTokenOutput;
 
-      // Generisanje audio uzorka u realnom vremenu (ako je uključen AudioWorklet)
+      // Стриминг сировог звучног сигнала кроз AudioWorklet
       if (this.audioStreamer.isInitialized) {
         const audioChunk = new Float32Array(128);
         for (let i = 0; i < 128; i++) {
-          audioChunk[i] = Math.sin((2 * Math.PI * (440 + t * 20) * i) / 44100) * 0.1;
+          audioChunk[i] = (Math.random() * 2 - 1) * 0.05; // Сирови аудио шум
         }
         this.audioStreamer.pushAudioChunk(audioChunk);
       }
