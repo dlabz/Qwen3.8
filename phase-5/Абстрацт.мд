@@ -1,0 +1,21 @@
+# Абстракт — Phase 5 (SWAN WebGPU Bivector Engine)
+
+**Qwen3.8-27B · 64 слоја · D=5120 · K∈{16,35,64,128,256} · Vocab 248 320**
+
+Phase 5 је кохерентна ES-модуларна фасада која спаја:
+
+1. **Irrational Lattice** — ирационална (φ/δ/π/e) пројекција D→K и реконструкција K→D.
+2. **BivectorVFS** — 32-битно поравнати виртуелни фајл-систем за BMP тежинске атласе.
+3. **SwanLayerAutoLoader** — аутоматско откривање/учитавање `layer_N_N.bmp`, RoPE фазна ротација, SwiGLU-стилски gated rotor + RMSNorm.
+4. **SwanLatticeTokenizer / Embeddings / LMHead** — bitflip пројекције токена у bivector простор (уместо густих 5 GB lookup-ова).
+5. **SwanGenerationEngine** — ауторегресивна генерација са MTP draft прозором (40 960), Top-K/Top-P/Temperature sampler-ом и EOS детекцијом.
+6. **AbstractThinkingLoop** — нелингвистички рекурзивни размишљајући пролази у latent bivector простору пре емитовања токена.
+7. **LanguageAbstractCodec** — кодер/декодер језик ↔ компактни bivector пакети.
+8. **WebGPU + AudioWorklet** — WGSL matmul/rotor shader + BYOB audio стрим.
+
+**Статус кохеренције (2026-12-04):**
+- Фасада `swan_transformers_webgpu.mjs` сада делегира `generate()` на прави engine.
+- Сви модули су међусобно повезани и ре-експортовани.
+- Преостали недостаци: пун BPE из `tokenizer.json`, прави densе lookup из `embed_tokens.bmp` / `lm_head.bmp`, и пуни Gated DeltaNet / Attention уместо апроксимативног rotora.
+
+Овај фајл служи као кратки апстракт архитектуре. Детаљи и употреба су у `README.md`.

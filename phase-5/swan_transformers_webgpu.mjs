@@ -2,12 +2,30 @@
  * SWAN WebGPU + AudioWorklet + Bivector Rotor Engine
  * Exported HuggingFace.js (@huggingface/transformers) Interface Facade (.mjs)
  *
+ * Coherent integration of:
+ *   - SwanGenerationEngine (autoregressive + MTP)
+ *   - SwanLatticeTokenizer / SwanLatticeEmbeddings / SwanLatticeLMHead
+ *   - SwanLayerAutoLoader + IrrationalLattice + BivectorVFS
+ *   - WebGPU matmul + CPU fallback
+ *   - Optional AudioWorklet streaming
+ *
  * Vanilla JS / ES Module - zero external dependencies.
  */
 
-// ============================================================================
+// ---------------------------------------------------------------------------
+// Re-exports from the real SWAN pipeline (keeps public API surface stable)
+// ---------------------------------------------------------------------------
+export { SwanGenerationEngine, Sampler } from './swan_generation_engine.mjs';
+export { SwanLatticeTokenizer, SwanLatticeEmbeddings, SwanLatticeLMHead } from './swan_lattice_tokenizer.mjs';
+export { SwanLayerAutoLoader } from './swan_layer_auto_loader.mjs';
+export { IrrationalLattice, IRRATIONAL_CONSTANTS } from './swan_irrational_lattice.mjs';
+export { BivectorVFS, WebGPUVFSBridge, MidiAudioStreamBus } from './swan_vfs_midi.mjs';
+export { LanguageAbstractCodec, LanguageAbstractEncoder, AbstractLanguageDecoder } from './swan_abstract_codec.mjs';
+export { AbstractThinkingLoop } from './swan_abstract_thinking.mjs';
+
+// ===========================================================================
 // 1. WEBGPU ENGINE & WGSL SHADERS (Bivector Rotors & Matrix Multiplication)
-// ============================================================================
+// ===========================================================================
 
 const BIVECTOR_ROTOR_WGSL = /* wgsl */ `
 struct MatrixParams {
@@ -158,9 +176,9 @@ export class WebGPUContext {
   }
 }
 
-// ============================================================================
+// ===========================================================================
 // 2. AUDIOWORKLET & BYOB AUDIO STREAMING
-// ============================================================================
+// ===========================================================================
 
 const AUDIO_WORKLET_PROCESSOR_CODE = `
 class BivectorAudioProcessor extends AudioWorkletProcessor {
@@ -232,9 +250,9 @@ export class SwanAudioStreamer {
   }
 }
 
-// ============================================================================
+// ===========================================================================
 // 3. HUGGINGFACE.JS UTILS / MATHS EXPORTS
-// ============================================================================
+// ===========================================================================
 
 export function softmax(arr) {
   const maxVal = Math.max(...arr);
@@ -313,9 +331,9 @@ export async function matmul(a, b) {
   return new Tensor("float32", result, [M, N]);
 }
 
-// ============================================================================
+// ===========================================================================
 // 4. HUGGINGFACE.JS TENSOR CLASS EXPORT
-// ============================================================================
+// ===========================================================================
 
 export class Tensor {
   constructor(type, data, dims) {
@@ -375,53 +393,60 @@ export class Tensor {
   }
 }
 
-// ============================================================================
+// ===========================================================================
 // 5. HUGGINGFACE.JS TOKENIZER & CHAT TEMPLATE EXPORTS
-// ============================================================================
+//     (now a thin coherent wrapper over SwanLatticeTokenizer)
+// ===========================================================================
+
+import { SwanLatticeTokenizer as _SwanLatticeTokenizer } from './swan_lattice_tokenizer.mjs';
 
 export class AutoTokenizer {
-  constructor(modelPath) {
+  constructor(modelPath, options = {}) {
     this.modelPath = modelPath;
+    this._inner = new _SwanLatticeTokenizer(modelPath, options);
   }
 
-  static async from_pretrained(modelPath) {
-    return new AutoTokenizer(modelPath);
+  static async from_pretrained(modelPath, options = {}) {
+    const tok = new AutoTokenizer(modelPath, options);
+    // Attempt to load the real (or stub) vocab if present
+    await tok._inner.loadVocabFromFile(options.vocabPath || "./model/vocab.json");
+    return tok;
   }
 
   encode(text) {
-    const encoder = new TextEncoder();
-    const bytes = encoder.encode(text);
-    return new Tensor("int32", new Int32Array(bytes), [1, bytes.length]);
+    return this._inner.encode(text);
   }
 
   decode(tokenIds) {
-    const decoder = new TextDecoder();
-    const arr = tokenIds instanceof Tensor ? tokenIds.data : tokenIds;
-    return decoder.decode(new Uint8Array(arr));
+    return this._inner.decode(tokenIds);
   }
 
   apply_chat_template(messages, options = {}) {
-    let formatted = "";
-    for (const msg of messages) {
-      formatted += `<|im_start|>${msg.role}\n${msg.content}<|im_end|>\n`;
-    }
-    if (options.tokenize) {
-      return this.encode(formatted);
-    }
-    return formatted;
+    return this._inner.apply_chat_template(messages, options);
   }
 }
 
-// ============================================================================
+// ===========================================================================
 // 6. HUGGINGFACE.JS MODEL EXPORT (AutoModelForCausalLM)
-// ============================================================================
+//     Coherent: delegates generate() to SwanGenerationEngine
+// ===========================================================================
+
+import { SwanGenerationEngine as _SwanGenerationEngine } from './swan_generation_engine.mjs';
 
 export class AutoModelForCausalLM {
   constructor(modelPath, options = {}) {
     this.modelPath = modelPath;
     this.device = options.device ?? "webgpu";
-    this.weights = options.weights ?? null; // Sirovi uninitialized ili učitani bivektorski rotori
     this.audioStreamer = new SwanAudioStreamer();
+    this._engine = new _SwanGenerationEngine({
+      latticeDim: options.latticeDim ?? 64,
+      vocabSize: options.vocabSize ?? 248320,
+      mtpDraftSize: options.mtpDraftSize ?? 40960,
+      numLayers: options.numLayers ?? 64,
+      localDir: options.localDir ?? "./model",
+      verbose: options.verbose ?? false,
+    });
+    this._initialized = false;
   }
 
   static async from_pretrained(modelPath, options = {}) {
@@ -429,43 +454,62 @@ export class AutoModelForCausalLM {
     if (options.enableAudio) {
       await model.audioStreamer.init();
     }
+    // Eager init of layers + lattice (can be slow the first time)
+    if (options.eagerInit !== false) {
+      await model._engine.init();
+      model._initialized = true;
+    }
     return model;
   }
 
   /**
-   * Generisanje токена кроз сирови извршни цевовод (без било каквих трикова или синтетичких токена)
+   * Coherent generation path: uses full SwanGenerationEngine
+   * (layer stack + RoPE + SwiGLU-style rotor + MTP candidate window + sampler)
    */
   async generate(inputIds, options = {}) {
-    const maxTokens = options.max_new_tokens ?? 16;
-    const inputLength = inputIds.size;
-    const outputTokens = new Int32Array(inputLength + maxTokens);
-
-    // Преношење улазних бафера
-    outputTokens.set(inputIds.data, 0);
-
-    // Извршавање сировог математичког прелаза кроз бафере/шејдере
-    // Док комплетан pipeline не проследи обучене лозите из ротора, генератор враћа сирови израчунати нумерички излаз / шум из бафера
-    for (let t = 0; t < maxTokens; t++) {
-      // Сирови израчунати излаз бафера без мапирања у вештачки ASCII текст
-      let rawTokenOutput = 0;
-      if (this.weights && this.weights.data) {
-        rawTokenOutput = Math.floor(this.weights.data[t % this.weights.data.length]);
-      } else {
-        // Сирови нумерички бафер шум (uninitialized raw forward pass)
-        rawTokenOutput = (outputTokens[t % inputLength] * 31 + t * 17) & 0xffff;
-      }
-      outputTokens[inputLength + t] = rawTokenOutput;
-
-      // Стриминг сировог звучног сигнала кроз AudioWorklet
-      if (this.audioStreamer.isInitialized) {
-        const audioChunk = new Float32Array(128);
-        for (let i = 0; i < 128; i++) {
-          audioChunk[i] = (Math.random() * 2 - 1) * 0.05; // Сирови аудио шум
-        }
-        this.audioStreamer.pushAudioChunk(audioChunk);
-      }
+    if (!this._initialized) {
+      await this._engine.init();
+      this._initialized = true;
     }
 
-    return new Tensor("int32", outputTokens, [1, outputTokens.length]);
+    // Accept either a Tensor or a plain string / token array
+    let promptText;
+    if (typeof inputIds === "string") {
+      promptText = inputIds;
+    } else if (inputIds instanceof Tensor) {
+      // Best-effort decode; real BPE is still limited by the stub vocab
+      promptText = new TextDecoder().decode(
+        new Uint8Array(Array.from(inputIds.data).map((x) => x & 0xff))
+      );
+    } else {
+      promptText = String(inputIds);
+    }
+
+    const result = await this._engine.generate(promptText, {
+      max_new_tokens: options.max_new_tokens ?? 16,
+      temperature: options.temperature ?? 0.7,
+      top_k: options.top_k ?? 40,
+      top_p: options.top_p ?? 0.9,
+      repetition_penalty: options.repetition_penalty ?? 1.1,
+      candidateWindow: options.candidateWindow,
+      onToken: options.onToken,
+    });
+
+    // Optional audio side-channel (raw noise for now – real spectrogram later)
+    if (this.audioStreamer.isInitialized && options.enableAudio !== false) {
+      const audioChunk = new Float32Array(128);
+      for (let i = 0; i < 128; i++) {
+        audioChunk[i] = (Math.random() * 2 - 1) * 0.03;
+      }
+      this.audioStreamer.pushAudioChunk(audioChunk);
+    }
+
+    // Return HF-compatible Tensor of token ids
+    return new Tensor("int32", new Int32Array(result.tokenIds), [1, result.tokenIds.length]);
+  }
+
+  /** Direct access to the underlying engine for advanced use */
+  get engine() {
+    return this._engine;
   }
 }
