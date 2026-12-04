@@ -2,9 +2,70 @@
 <html lang="sr">
 <head>
   <meta charset="UTF-8">
-  <title>SWAN — restore pending</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SWAN WebGPU · Qwen3.8-27B Faza 5 — DEMO Kontrolna Tabla</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0c1214; color: #e2e8f0; margin: 0; padding: 16px; }
+    #honesty-banner { background:#3b1f1f;color:#fecaca;border:1px solid #f87171;padding:12px 16px;margin:0 0 16px;border-radius:8px;font-size:14px;line-height:1.5; }
+    .panel { background:#111a1e;border:1px solid #1e293b;border-radius:12px;padding:16px;margin-bottom:16px; }
+    h1 { font-size:1.25rem; margin:0 0 8px; }
+    .subtitle { opacity:0.8; font-size:0.9rem; }
+    button { background:#0ea5e9;color:#0c1214;border:0;padding:10px 16px;border-radius:8px;font-weight:600;cursor:pointer; }
+    button:disabled { opacity:0.5; }
+    textarea { width:100%; min-height:80px; background:#0c1214; color:#e2e8f0; border:1px solid #334155; border-radius:8px; padding:8px; }
+    .stream { min-height:120px; background:#0c1214; border:1px dashed #334155; border-radius:8px; padding:12px; white-space:pre-wrap; }
+    .chip { display:inline-block; background:#1e293b; padding:2px 8px; border-radius:999px; font-size:12px; margin-right:6px; }
+    .chip.demo { background:#7f1d1d; color:#fecaca; }
+  </style>
 </head>
 <body>
-<p>ERROR: full HTML must be restored from commit c117280 or local toolkit_final.html (108KB honesty-patched).</p>
+  <div id="honesty-banner">
+    <strong>Iskreno (DEMO):</strong> Ova tabla nije puni Qwen3.8-27B forward pass.
+    Tokenizer: pravi ByteLevel BPE iz <code>tokenizer.json</code> (parity encode/decode).
+    Generisanje: iracionalna rešetka + aproksimativni rotori nad BMP — <strong>nije</strong> Gated-DeltaNet/Attention.
+    KPI/strim mogu biti simulacija. Ne tretirajte izlaz kao produkcioni model.
+  </div>
+
+  <div class="panel">
+    <h1>SWAN Faza 5 · DEMO Kontrolna Tabla</h1>
+    <p class="subtitle">BPE parity · lattice engine · WebGPU façade — bez lažnih claim-ova o punom modelu.</p>
+    <span class="chip demo">DEMO</span>
+    <span class="chip">BPE tokenizer.json</span>
+    <span class="chip">lattice K=64</span>
+  </div>
+
+  <div class="panel">
+    <label for="prompt">Prompt</label>
+    <textarea id="prompt">Objasni Clifford rotore u jednoj rečenici.</textarea>
+    <p style="margin-top:12px">
+      <button id="btn-run" type="button">Pokreni generisanje (lattice engine)</button>
+      <button id="btn-clear" type="button" style="background:#334155;color:#e2e8f0">Obriši</button>
+    </p>
+    <div class="stream" id="out">Pritisnite „Pokreni generisanje“. Izlaz je iz SWAN lattice engine-a (BPE + bivector), ne iz punog weight matmul-a.</div>
+  </div>
+
+  <script type="module">
+    // Soft import: works when modules are served from same origin as phase-5/
+    const out = document.getElementById('out');
+    const promptEl = document.getElementById('prompt');
+    document.getElementById('btn-clear').onclick = () => { out.textContent = ''; };
+    document.getElementById('btn-run').onclick = async () => {
+      out.textContent = 'Učitavanje BPE + lattice engine (može biti sporo)…';
+      try {
+        const mod = await import('./swan_transformers_webgpu.mjs');
+        const tok = await mod.AutoTokenizer.from_pretrained('Qwen/Qwen3.8-27B');
+        const model = await mod.AutoModelForCausalLM.from_pretrained('Qwen/Qwen3.8-27B', {
+          localDir: './model',
+          eagerInit: true,
+          enableAudio: false
+        });
+        const tensor = await model.generate(promptEl.value, { max_new_tokens: 24, temperature: 0.8 });
+        const text = tok.decode(tensor);
+        out.textContent = '[DEMO lattice output]\n' + text + '\n\nids: ' + tensor.tolist().slice(-24).join(', ');
+      } catch (e) {
+        out.textContent = 'DEMO greška (očekivano van Node/WebGPU context-a): ' + (e && e.message ? e.message : e);
+      }
+    };
+  </script>
 </body>
 </html>
