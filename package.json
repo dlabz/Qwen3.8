@@ -1,16 +1,36 @@
 {
-  "name": "test_qwen3.8_27b",
-  "version": "1.0.0",
-  "description": "---\r library_name: transformers\r license: apache-2.0\r pipeline_tag: image-text-to-text\r ---",
-  "license": "ISC",
-  "author": "",
-  "type": "commonjs",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+  "name": "@dlabz/swan-qwen3.8",
+  "version": "5.1.0",
+  "description": "SWAN bivector WebGPU pipeline for Qwen3.8-27B / Qwen2.5-1.5B – zero-VRAM intent, spherical anchor n⁰=1.0, AudioWorklet sonification",
+  "type": "module",
+  "main": "lib/swan-pipeline.mjs",
+  "exports": {
+    ".": "./lib/swan-pipeline.mjs",
+    "./header": "./lib/swan-header.js",
+    "./tokenizer": "./lib/swan-bitflip-tokenizer.js"
   },
-  "dependencies": {
-    "@xenova/transformers": "2.17.2",
-    "ws": "^8.23.0"
+  "files": [
+    "lib/",
+    "demo/",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --experimental-vm-modules lib/swan-pipeline.mjs",
+    "demo": "npx serve demo"
+  },
+  "keywords": [
+    "swan",
+    "webgpu",
+    "qwen",
+    "bivector",
+    "clifford",
+    "audioworklet",
+    "llm"
+  ],
+  "author": "Veljko Petrović (dlabz)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dlabz/Qwen3.8.git"
   }
 }
