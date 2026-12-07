@@ -1,46 +1,114 @@
-name: Qwen Bivector Streamer
+name: SWAN Bivector Pipeline & Release Workflow
 
 on:
   workflow_dispatch:
+    inputs:
+      hf_repo_id:
+        description: 'Hugging Face Repo ID (npr. Qwen/Qwen2.5-14B-Instruct)'
+        required: true
+        default: 'Qwen/Qwen2.5-14B-Instruct'
+      swan_version_tag:
+        description: 'Verzija / Tag za GitHub Release'
+        required: true
+        default: 'v1.0.0-swan'
+
   push:
     branches:
       - main
-
-permissions:
-  contents: read
+    tags:
+      - 'v*.*.*-swan'
 
 concurrency:
-  group: "bivector-streamer"
+  group: "swan-bivector-pipeline"
   cancel-in-progress: true
 
 jobs:
-  # Optional: convert / stream shards
-  convert-bivectors:
+  convert-and-stream-shards:
+    name: Convert & Verify SWAN .swan Binary Shards
     runs-on: ubuntu-latest
-    continue-on-error: true
+
+    permissions:
+      contents: write
+
     steps:
-      - name: Checkout
+      - name: 1. Checkout Koda Repozitorijuma
         uses: actions/checkout@v4
 
-      - name: Setup Deno
+      - name: 2. Podešavanje Python Okruženja
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: 3. Podešavanje Deno Okruženja
         uses: denoland/setup-deno@v1
         with:
           deno-version: v1.x
 
-      - name: Cache processed shards
-        uses: actions/cache@v3
-        with:
-          path: |
-            processed_shards.json
-            *.swan
-          key: swan-shards-${{ github.run_id }}
-          restore-keys: |
-            swan-shards-
-
-      - name: Run stream_all_shards.js (if present)
+      - name: 4. Instalacija Zavisnosti za Konverziju
         run: |
-          if [ -f stream_all_shards.js ]; then
-            deno run --no-config -A stream_all_shards.js || echo "stream script failed (non-blocking)"
-          else
-            echo "stream_all_shards.js not found — skip"
+          python -m pip install --upgrade pip
+          pip install huggingface_hub torch safetensors numpy tqdm
+
+      - name: 5. Preuzimanje Originalnih Safetensors Težina
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          echo "[SWAN CI] Preuzimanje modela ${{ inputs.hf_repo_id || 'Qwen/Qwen2.5-14B-Instruct' }}..."
+          python -c "
+          import os
+          from huggingface_hub import snapshot_download
+
+          repo_id = '${{ inputs.hf_repo_id }}' if '${{ inputs.hf_repo_id }}' != '' else 'Qwen/Qwen2.5-14B-Instruct'
+          token = os.environ.get('HF_TOKEN', None)
+
+          snapshot_download(
+              repo_id=repo_id,
+              local_dir='./raw_weights',
+              allow_patterns=['*.safetensors', '*.json', 'tokenizer*'],
+              token=token
+          )
+          print('[SWAN CI] Težine uspešno preuzete.')
+          "
+
+      - name: 6. Konverzija u .swan 4-Bit RP^1 Bivektorski Format
+        run: |
+          mkdir -p ./out_swan
+          python convert_to_swan.py \
+            --input_dir ./raw_weights \
+            --output_file ./out_swan/qwen3.8_27b_bivector.swan \
+            --quant_bits 4 \
+            --bivector_planes 64
+
+      - name: 7. Verifikacija Integriteta sa stream_all_shards.mjs
+        run: |
+          echo "[SWAN CI] Pokretanje Deno BYOB verifikatora nad konvertovanim .swan binarnim fajlom..."
+          deno run --allow-net --allow-read --allow-write stream_all_shards.mjs "./out_swan"
+
+      - name: 8. Stroga Provera Veličine Binarnog Artefakta
+        run: |
+          SWAN_FILE="./out_swan/qwen3.8_27b_bivector.swan"
+          if [ ! -f "$SWAN_FILE" ]; then
+            echo "::error::[SWAN CI ERROR] Fajl $SWAN_FILE ne postoji!"
+            exit 1
           fi
+
+          FILE_SIZE=$(stat -c%s "$SWAN_FILE")
+          MIN_SIZE=104857600 # Min 100 MB
+          if [ "$FILE_SIZE" -lt "$MIN_SIZE" ]; then
+            echo "::error::[SWAN CI ERROR] Generisani .swan fajl je prekratak ($FILE_SIZE B)!"
+            exit 1
+          fi
+
+          echo "[SWAN CI] Verifikacija uspešna! Veličina: $FILE_SIZE B."
+
+      - name: 9. Objavljivanje na GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.swan_version_tag || 'v1.0.0-swan' }}
+          name: SWAN Model Bivector Weights ${{ inputs.swan_version_tag || 'v1.0.0-swan' }}
+          draft: false
+          prerelease: false
+          files: ./out_swan/qwen3.8_27b_bivector.swan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
