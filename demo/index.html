@@ -52,7 +52,7 @@
     .btn:disabled { opacity: .3; cursor: not-allowed; }
     .btn.purple { border-color: var(--purple); color: var(--purple); background: rgba(208,0,255,.08); }
     label { font-size: 11px; color: var(--dim); display: block; margin-bottom: 3px; }
-    textarea, input[type=text] {
+    textarea, input[type=text], input[type=number] {
       width: 100%; background: #04070a; border: 1px solid var(--border);
       color: var(--bright); padding: 7px; font-family: var(--mono); font-size: 12px;
     }
@@ -65,6 +65,10 @@
       background: #020406; border: 1px solid var(--border); padding: 10px;
       flex: 1; min-height: 220px; max-height: 380px; overflow-y: auto;
       font-size: 11px; color: #33ff77; white-space: pre-wrap; word-break: break-all;
+    }
+    .outbox {
+      background: #04070a; border: 1px solid var(--cyan); padding: 10px;
+      color: var(--cyan); font-size: 13px; min-height: 48px; white-space: pre-wrap;
     }
   </style>
 </head>
@@ -87,13 +91,19 @@
         <label>Prompt</label>
         <textarea id="prompt" rows="3">Kvantni algoritmi u SWAN rešetki</textarea>
       </div>
-      <div>
-        <label>Temperatura</label>
-        <input type="text" id="temp" value="0.7">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div>
+          <label>Temperatura</label>
+          <input type="text" id="temp" value="0.7">
+        </div>
+        <div>
+          <label>Koraka (steps)</label>
+          <input type="number" id="steps" value="12" min="1" max="64">
+        </div>
       </div>
       <button id="btnInit" class="btn">1. Init WebGPU + Audio</button>
       <button id="btnLoad" class="btn" disabled>2. Učitaj demo .swan</button>
-      <button id="btnRun" class="btn" disabled>3. Pokreni inferenciju</button>
+      <button id="btnRun" class="btn" disabled>3. Generiši</button>
       <button id="btnAudio" class="btn purple">🔊 Omogući AudioWorklet</button>
 
       <div class="mc" style="margin-top:auto;">
@@ -110,18 +120,22 @@
       <div class="metrics">
         <div class="mc"><div class="mv" id="valPlanes">0</div><div class="ml">Planes</div></div>
         <div class="mc"><div class="mv" id="valSub">0</div><div class="ml">SubDim</div></div>
-        <div class="mc"><div class="mv" id="valTok">0</div><div class="ml">Token</div></div>
+        <div class="mc"><div class="mv" id="valTok">0</div><div class="ml">Last Token</div></div>
         <div class="mc"><div class="mv" id="valLogit">0</div><div class="ml">Max Logit</div></div>
       </div>
       <canvas id="spec"></canvas>
+
+      <div class="ph">Generisani tekst (bit-flip UTF-8 decode)</div>
+      <div class="outbox" id="outText">—</div>
+
       <div class="console" id="log">[SWAN] Waiting for init…\n</div>
     </div>
   </div>
 
   <script type="module">
-    import { SwanPipeline } from '../Qwen3.8/lib/swan-pipeline.mjs';
-    import { parseSwanHeader } from '../Qwen3.8/lib/swan-header.js';
-    import { SwanBitFlipTokenizer } from '../Qwen3.8/lib/swan-bitflip-tokenizer.js';
+    import { SwanPipeline } from '../lib/swan-pipeline.mjs';
+    import { parseSwanHeader } from '../lib/swan-header.js';
+    import { SwanBitFlipTokenizer } from '../lib/swan-bitflip-tokenizer.js';
 
     const logEl = document.getElementById('log');
     const canvas = document.getElementById('spec');
@@ -145,7 +159,7 @@
       const w = canvas.width, h = canvas.height, mid = h / 2;
       ctx.fillStyle = '#020406';
       ctx.fillRect(0, 0, w, h);
-      const step = w / amps.length;
+      const step = w / Math.max(1, amps.length);
       ctx.beginPath();
       ctx.strokeStyle = '#00ff66';
       ctx.lineWidth = 1.5 * (devicePixelRatio || 1);
@@ -155,6 +169,13 @@
         if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
       ctx.stroke();
+    }
+
+    /** Map any token id into a printable-ish UTF-8 byte for demo decode. */
+    function tokenToByte(tokenId) {
+      // Prefer printable ASCII range for readability in the demo.
+      const b = tokenId % 95; // 0..94
+      return 32 + b;         // 32..126
     }
 
     document.getElementById('btnInit').onclick = async () => {
@@ -175,6 +196,7 @@
       document.getElementById('btnLoad').disabled = false;
       document.getElementById('btnRun').disabled = false;
       log(ok ? '✅ Pipeline ready (WebGPU)' : '⚠️ Pipeline ready (CPU fallback)');
+      log('Note: demo uses procedural LM-head weights + bit-flip byte decode (not full Qwen BPE).');
     };
 
     document.getElementById('btnAudio').onclick = async () => {
@@ -189,9 +211,9 @@
 
     document.getElementById('btnLoad').onclick = async () => {
       const urls = [
-        '../Qwen3.8/models/qwen3.8-27b-demo.swan',
+        '../models/qwen3.8-27b-demo.swan',
         './qwen3.8-27b-demo.swan',
-        '../Qwen3.8-27B.full.swan',
+        '../Qwen3.8/models/qwen3.8-27b-demo.swan',
       ];
       for (const url of urls) {
         try {
@@ -212,28 +234,60 @@
     document.getElementById('btnRun').onclick = async () => {
       if (!pipeline) return;
       const prompt = document.getElementById('prompt').value;
-      log(`🧠 Inference for: "${prompt}"`);
+      const steps = Math.max(1, Math.min(64, parseInt(document.getElementById('steps').value, 10) || 12));
+      log(`🧠 Generating ${steps} step(s) for: "${prompt}"`);
 
-      const tokens = tokenizer.tokenize(prompt);
-      const state = new Float32Array(5120);
-      for (const t of tokens) {
+      // Seed state from prompt via bit-flip embeds
+      const promptTokens = tokenizer.tokenize(prompt);
+      let state = new Float32Array(5120);
+      for (const t of promptTokens) {
         const emb = tokenizer.bitFlipEmbed(t);
         for (let i = 0; i < Math.min(emb.length, 5120); i++) state[i] += emb[i] * 0.05;
       }
 
+      const generatedIds = [];
+      const generatedBytes = [];
+      let lastRes = null;
       const t0 = performance.now();
-      const res = await pipeline.step(state);
+
+      for (let s = 0; s < steps; s++) {
+        lastRes = await pipeline.step(state);
+        const tid = lastRes.tokenId;
+        generatedIds.push(tid);
+
+        // Decode path for demo: map into printable byte, then UTF-8
+        const byte = tokenToByte(tid);
+        generatedBytes.push(byte);
+
+        // Feed next step: inject token embedding into state (simple residual)
+        const emb = tokenizer.bitFlipEmbed(tid & 0xff);
+        for (let i = 0; i < Math.min(emb.length, 5120); i++) {
+          state[i] = state[i] * 0.85 + emb[i] * 0.15;
+        }
+        // keep spherical anchor on the JS side between steps
+        state = pipeline.applySphericalAnchor(state);
+
+        if ((s + 1) % 4 === 0 || s === steps - 1) {
+          const partial = tokenizer.decodeTokens(generatedBytes);
+          document.getElementById('outText').textContent = partial || '(empty)';
+        }
+      }
+
       const ms = performance.now() - t0;
+      const text = tokenizer.decodeTokens(generatedBytes);
 
-      document.getElementById('valTok').textContent = res.tokenId;
-      document.getElementById('valLogit').textContent = res.maxLogit.toFixed(3);
-      document.getElementById('valAnchor').textContent = res.anchorNorm.toFixed(6);
-      document.getElementById('fps').textContent = `${ms.toFixed(1)} ms`;
+      document.getElementById('valTok').textContent = lastRes.tokenId;
+      document.getElementById('valLogit').textContent = lastRes.maxLogit.toFixed(3);
+      document.getElementById('valAnchor').textContent = lastRes.anchorNorm.toFixed(6);
+      document.getElementById('fps').textContent = `${(ms / steps).toFixed(1)} ms/step`;
+      document.getElementById('outText').textContent = text || '(empty decode)';
 
-      const amps = pipeline.extractPlaneAmplitudes(res.hiddenState);
+      const amps = pipeline.extractPlaneAmplitudes(lastRes.hiddenState);
       drawSpectrum(amps);
 
-      log(`✨ token=#${res.tokenId}  logit=${res.maxLogit.toFixed(4)}  n⁰=${res.anchorNorm.toFixed(6)}  (${ms.toFixed(1)} ms)`);
+      log(`✨ ids=[${generatedIds.slice(0, 16).join(', ')}${generatedIds.length > 16 ? ', …' : ''}]`);
+      log(`📝 text="${text}"`, '#00e5ff');
+      log(`   n⁰=${lastRes.anchorNorm.toFixed(6)}  last_logit=${lastRes.maxLogit.toFixed(4)}  ${ms.toFixed(1)} ms total (${steps} steps)`);
     };
 
     log('Library loaded. Click “1. Init WebGPU + Audio” to start.');
