@@ -38,7 +38,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: 'pip'
 
       - name: 3. Podešavanje Deno Okruženja
         uses: denoland/setup-deno@v1
@@ -53,23 +52,21 @@ jobs:
       - name: 5. Preuzimanje Originalnih Safetensors Težina
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REPO_ID: ${{ inputs.hf_repo_id || 'Qwen/Qwen2.5-14B-Instruct' }}
         run: |
-          echo "[SWAN CI] Preuzimanje modela ${{ inputs.hf_repo_id || 'Qwen/Qwen2.5-14B-Instruct' }}..."
-          python -c "
+          echo "[SWAN CI] Preuzimanje modela ${HF_REPO_ID}..."
+          python - <<'PY'
           import os
           from huggingface_hub import snapshot_download
 
-          repo_id = '${{ inputs.hf_repo_id }}' if '${{ inputs.hf_repo_id }}' != '' else 'Qwen/Qwen2.5-14B-Instruct'
-          token = os.environ.get('HF_TOKEN', None)
-
           snapshot_download(
-              repo_id=repo_id,
-              local_dir='./raw_weights',
-              allow_patterns=['*.safetensors', '*.json', 'tokenizer*'],
-              token=token
+              repo_id=os.environ["HF_REPO_ID"],
+              local_dir="./raw_weights",
+              allow_patterns=["*.safetensors", "*.json", "tokenizer*"],
+              token=os.environ.get("HF_TOKEN") or None,
           )
-          print('[SWAN CI] Težine uspešno preuzete.')
-          "
+          print("[SWAN CI] Težine uspešno preuzete.")
+          PY
 
       - name: 6. Konverzija u .swan 4-Bit RP^1 Bivektorski Format
         run: |
