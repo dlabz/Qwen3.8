@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SWAN × Qwen3.8 — End-to-End WebGPU Demo</title>
+  <style>
+    :root {
+      --bg: #05080a; --panel: #0c1218; --border: #1a2936;
+      --green: #00ff66; --cyan: #00e5ff; --purple: #d000ff; --gold: #ffcc00;
+      --dim: #7a93a6; --bright: #e1f1ff;
+      --mono: 'Courier New', Courier, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg); color: var(--bright);
+      font-family: var(--mono); font-size: 13px; line-height: 1.45;
+      padding: 16px; min-height: 100vh;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+    header {
+      border: 1px solid var(--green); background: var(--panel);
+      padding: 12px 16px; display: flex; justify-content: space-between;
+      align-items: center; flex-wrap: wrap; gap: 10px;
+      box-shadow: 0 0 15px rgba(0,255,102,.12);
+    }
+    h1 { font-size: 15px; color: var(--green); letter-spacing: .5px; }
+    .sub { font-size: 11px; color: var(--dim); }
+    .badge {
+      font-size: 10px; padding: 3px 8px; border: 1px solid var(--border);
+      text-transform: uppercase; font-weight: bold;
+    }
+    .badge.ok { border-color: var(--green); color: var(--green); background: rgba(0,255,102,.08); }
+    .badge.warn { border-color: var(--gold); color: var(--gold); }
+    .badge.err { border-color: #ff3366; color: #ff3366; }
+    .grid { display: grid; grid-template-columns: 300px 1fr; gap: 16px; flex: 1; }
+    @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--panel); border: 1px solid var(--border);
+      padding: 14px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .ph {
+      font-size: 11px; color: var(--cyan); text-transform: uppercase;
+      letter-spacing: 1px; border-bottom: 1px solid var(--border); padding-bottom: 5px;
+    }
+    .btn {
+      background: rgba(0,255,102,.1); border: 1px solid var(--green);
+      color: var(--green); padding: 8px 12px; font-family: var(--mono);
+      font-size: 12px; font-weight: bold; cursor: pointer; text-transform: uppercase;
+    }
+    .btn:hover:not(:disabled) { background: var(--green); color: #000; }
+    .btn:disabled { opacity: .3; cursor: not-allowed; }
+    .btn.purple { border-color: var(--purple); color: var(--purple); background: rgba(208,0,255,.08); }
+    label { font-size: 11px; color: var(--dim); display: block; margin-bottom: 3px; }
+    textarea, input[type=text] {
+      width: 100%; background: #04070a; border: 1px solid var(--border);
+      color: var(--bright); padding: 7px; font-family: var(--mono); font-size: 12px;
+    }
+    .metrics { display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; }
+    .mc { background: #070d13; border: 1px solid var(--border); padding: 8px; text-align: center; }
+    .mv { font-size: 14px; color: var(--gold); font-weight: bold; }
+    .ml { font-size: 9px; color: var(--dim); text-transform: uppercase; }
+    canvas { width: 100%; height: 130px; background: #020406; border: 1px solid var(--border); }
+    .console {
+      background: #020406; border: 1px solid var(--border); padding: 10px;
+      flex: 1; min-height: 220px; max-height: 380px; overflow-y: auto;
+      font-size: 11px; color: #33ff77; white-space: pre-wrap; word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>SWAN × Qwen3.8 — Unified WebGPU Pipeline</h1>
+      <p class="sub">64-plane Cl₃ · n⁰ = 1.000 · Zero-VRAM intent · AudioWorklet sonification</p>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <span id="badgeGpu" class="badge">WebGPU: …</span>
+      <span id="badgeAudio" class="badge">Audio: off</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="panel">
+      <div class="ph">Kontrole</div>
+      <div>
+        <label>Prompt</label>
+        <textarea id="prompt" rows="3">Kvantni algoritmi u SWAN rešetki</textarea>
+      </div>
+      <div>
+        <label>Temperatura</label>
+        <input type="text" id="temp" value="0.7">
+      </div>
+      <button id="btnInit" class="btn">1. Init WebGPU + Audio</button>
+      <button id="btnLoad" class="btn" disabled>2. Učitaj demo .swan</button>
+      <button id="btnRun" class="btn" disabled>3. Pokreni inferenciju</button>
+      <button id="btnAudio" class="btn purple">🔊 Omogući AudioWorklet</button>
+
+      <div class="mc" style="margin-top:auto;">
+        <div class="mv" id="valAnchor">—</div>
+        <div class="ml">Anchor n⁰ (target 1.000)</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="ph" style="display:flex;justify-content:space-between;">
+        <span>DolDoc64 Console & Spectrum</span>
+        <span id="fps">—</span>
+      </div>
+      <div class="metrics">
+        <div class="mc"><div class="mv" id="valPlanes">0</div><div class="ml">Planes</div></div>
+        <div class="mc"><div class="mv" id="valSub">0</div><div class="ml">SubDim</div></div>
+        <div class="mc"><div class="mv" id="valTok">0</div><div class="ml">Token</div></div>
+        <div class="mc"><div class="mv" id="valLogit">0</div><div class="ml">Max Logit</div></div>
+      </div>
+      <canvas id="spec"></canvas>
+      <div class="console" id="log">[SWAN] Waiting for init…\n</div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { SwanPipeline } from '../lib/swan-pipeline.mjs';
+    import { parseSwanHeader } from '../lib/swan-header.js';
+    import { SwanBitFlipTokenizer } from '../lib/swan-bitflip-tokenizer.js';
+
+    const logEl = document.getElementById('log');
+    const canvas = document.getElementById('spec');
+    const ctx = canvas.getContext('2d');
+    canvas.width = canvas.clientWidth * (devicePixelRatio || 1);
+    canvas.height = canvas.clientHeight * (devicePixelRatio || 1);
+
+    let pipeline = null;
+    let tokenizer = new SwanBitFlipTokenizer(64);
+
+    function log(msg, color = '#33ff77') {
+      const t = new Date().toISOString().slice(11, 19);
+      const line = document.createElement('div');
+      line.style.color = color;
+      line.textContent = `[${t}] ${msg}`;
+      logEl.appendChild(line);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function drawSpectrum(amps) {
+      const w = canvas.width, h = canvas.height, mid = h / 2;
+      ctx.fillStyle = '#020406';
+      ctx.fillRect(0, 0, w, h);
+      const step = w / amps.length;
+      ctx.beginPath();
+      ctx.strokeStyle = '#00ff66';
+      ctx.lineWidth = 1.5 * (devicePixelRatio || 1);
+      for (let i = 0; i < amps.length; i++) {
+        const x = i * step;
+        const y = mid - amps[i] * mid * 0.8;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    document.getElementById('btnInit').onclick = async () => {
+      log('Initializing SWAN pipeline…');
+      pipeline = new SwanPipeline({
+        modelVariant: '27B',
+        vocabSize: 2048,
+        hiddenDim: 5120,
+        bivectorPlanes: 64,
+        subDimPerPlane: 80,
+        enableAudioWorklet: false,
+      });
+      const ok = await pipeline.init();
+      document.getElementById('badgeGpu').textContent = ok ? 'WebGPU: ready' : 'WebGPU: CPU fallback';
+      document.getElementById('badgeGpu').className = 'badge ' + (ok ? 'ok' : 'warn');
+      document.getElementById('valPlanes').textContent = '64';
+      document.getElementById('valSub').textContent = '80';
+      document.getElementById('btnLoad').disabled = false;
+      document.getElementById('btnRun').disabled = false;
+      log(ok ? '✅ Pipeline ready (WebGPU)' : '⚠️ Pipeline ready (CPU fallback)');
+    };
+
+    document.getElementById('btnAudio').onclick = async () => {
+      if (!pipeline) return;
+      pipeline.config.enableAudioWorklet = true;
+      const ok = await pipeline.audioBridge.init();
+      document.getElementById('badgeAudio').textContent = ok ? 'Audio: on' : 'Audio: fail';
+      document.getElementById('badgeAudio').className = 'badge ' + (ok ? 'ok' : 'err');
+      if (ok) await pipeline.audioBridge.resume();
+      log(ok ? '🔊 AudioWorklet active' : 'AudioWorklet unavailable');
+    };
+
+    document.getElementById('btnLoad').onclick = async () => {
+      const urls = [
+        '../models/qwen3.8-27b-demo.swan',
+        './qwen3.8-27b-demo.swan',
+        '../Qwen3.8-27B.full.swan',
+      ];
+      for (const url of urls) {
+        try {
+          log(`Trying ${url}…`);
+          const resp = await fetch(url);
+          if (!resp.ok) continue;
+          const buf = await resp.arrayBuffer();
+          const header = pipeline.loadSwan(buf);
+          document.getElementById('valPlanes').textContent = header.bivectorPlanes;
+          document.getElementById('valSub').textContent = header.subDimPerPlane;
+          log(`✅ Loaded ${url} — layout=${header.layout}, planes=${header.bivectorPlanes}, n⁰=${header.anchorN0}`);
+          return;
+        } catch (e) { /* try next */ }
+      }
+      log('No .swan found — continuing with procedural weights', '#ffcc00');
+    };
+
+    document.getElementById('btnRun').onclick = async () => {
+      if (!pipeline) return;
+      const prompt = document.getElementById('prompt').value;
+      log(`🧠 Inference for: "${prompt}"`);
+
+      const tokens = tokenizer.tokenize(prompt);
+      const state = new Float32Array(5120);
+      for (const t of tokens) {
+        const emb = tokenizer.bitFlipEmbed(t);
+        for (let i = 0; i < Math.min(emb.length, 5120); i++) state[i] += emb[i] * 0.05;
+      }
+
+      const t0 = performance.now();
+      const res = await pipeline.step(state);
+      const ms = performance.now() - t0;
+
+      document.getElementById('valTok').textContent = res.tokenId;
+      document.getElementById('valLogit').textContent = res.maxLogit.toFixed(3);
+      document.getElementById('valAnchor').textContent = res.anchorNorm.toFixed(6);
+      document.getElementById('fps').textContent = `${ms.toFixed(1)} ms`;
+
+      const amps = pipeline.extractPlaneAmplitudes(res.hiddenState);
+      drawSpectrum(amps);
+
+      log(`✨ token=#${res.tokenId}  logit=${res.maxLogit.toFixed(4)}  n⁰=${res.anchorNorm.toFixed(6)}  (${ms.toFixed(1)} ms)`);
+    };
+
+    log('Library loaded. Click “1. Init WebGPU + Audio” to start.');
+  </script>
+</body>
+</html>
