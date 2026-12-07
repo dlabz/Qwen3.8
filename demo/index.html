@@ -133,9 +133,9 @@
   </div>
 
   <script type="module">
-    import { SwanPipeline } from '../lib/swan-pipeline.mjs';
-    import { parseSwanHeader } from '../lib/swan-header.js';
-    import { SwanBitFlipTokenizer } from '../lib/swan-bitflip-tokenizer.js';
+    import { SwanPipeline } from '../Qwen3.8/lib/swan-pipeline.mjs';
+    import { parseSwanHeader } from '../Qwen3.8/lib/swan-header.js';
+    import { SwanBitFlipTokenizer } from '../Qwen3.8/lib/swan-bitflip-tokenizer.js';
 
     const logEl = document.getElementById('log');
     const canvas = document.getElementById('spec');
@@ -211,8 +211,8 @@
 
     document.getElementById('btnLoad').onclick = async () => {
       const urls = [
-        '../models/qwen3.8-27b-demo.swan',
-        './qwen3.8-27b-demo.swan',
+        '../Qwen3.8/models/qwen3.8-27b-demo.swan',
+        './Qwen3.8/qwen3.8-27b-demo.swan',
         '../Qwen3.8/models/qwen3.8-27b-demo.swan',
       ];
       for (const url of urls) {
