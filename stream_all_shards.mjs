@@ -1,111 +1,104 @@
 // @ts-check
 /**
  * @file stream_all_shards.mjs
- * @description Fault-tolerant Deno streamer za preuzimanje i verifikaciju 18 .swan šardova pomoću BYOB zero-copy baferovanja i checkpoint praćenja.
- * Pokretanje: deno run --allow-net --allow-read --allow-write stream_all_shards.mjs <BASE_URL>
+ * @description Local or HTTP verification for SWAN .swan artifacts.
+ * Usage:
+ *   deno run --allow-net --allow-read --allow-write stream_all_shards.mjs <FILE_OR_URL>
  */
 
-import { direct2bivectorSwanStream, parseSwanHeader } from "./direct2bivector_stream.mjs";
+import { parseSwanHeader } from "./direct2bivector_stream.mjs";
 
-const TOTAL_SHARDS = 18;
-const MAX_RETRIES = 5;
 const CHECKPOINT_FILE = "processed_shards.json";
 
 /**
- * Pokreće strimovanje i verifikaciju svih 18 .swan šardova.
- * @param {string} baseUrl Bazna URL adresa gde se nalaze .swan šardovi
+ * @param {string} source Local file path or HTTP(S) URL.
  */
-export async function streamAllSwanShards(baseUrl) {
-    if (!baseUrl) {
-        throw new Error("[SWAN ERROR] Morate navesti baseUrl za preuzimanje šardova.");
+export async function streamAllSwanShards(source) {
+    if (!source) {
+        throw new Error("[SWAN ERROR] Morate navesti fajl ili URL za verifikaciju.");
     }
 
-    console.log("====================================================");
-    console.log(` 🚀 FAULT-TOLERANT SWAN BYOB STREAMER (${TOTAL_SHARDS} SHARDS)`);
-    console.log("====================================================\n");
+    /** @type {AsyncIterable<Uint8Array> | null} */
+    let chunks = null;
+    let totalBytes = 0;
 
-    let processedShards = new Set();
-    try {
-        const text = await Deno.readTextFile(CHECKPOINT_FILE);
-        processedShards = new Set(JSON.parse(text));
-        console.log(`✓ Pronađen checkpoint: ${processedShards.size}/${TOTAL_SHARDS} šardova obrađeno.\n`);
-    } catch (_e) {
-        console.log("ℹ️ Započinjem novu sesiju strimovanja.\n");
-    }
-
-    const saveCheckpoint = async () => {
-        await Deno.writeTextFile(CHECKPOINT_FILE, JSON.stringify(Array.from(processedShards)));
-    };
-
-    let allSuccess = true;
-
-    for (let i = 1; i <= TOTAL_SHARDS; i++) {
-        const shardStr = String(i).padStart(5, "0");
-        const fileName = `qwen3.8_27b_bivector_shard_${shardStr}.swan`;
-        const shardUrl = `${baseUrl.replace(/\/$/, "")}/${fileName}`;
-
-        if (processedShards.has(fileName)) {
-            console.log(`⏩ [${i}/${TOTAL_SHARDS}] Šard ${fileName} je već verifikovan. Preskačem.`);
-            continue;
+    if (/^https?:\/\//i.test(source)) {
+        const response = await fetch(source);
+        if (!response.ok || !response.body) {
+            throw new Error(`[SWAN STREAM ERROR] HTTP ${response.status}: ${source}`);
         }
-
-        let shardSuccess = false;
-
-        for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-            console.log(`⏳ [${i}/${TOTAL_SHARDS}] Pokušaj ${attempt}/${MAX_RETRIES}: BYOB Strimovanje ${fileName}...`);
+        chunks = (async function* () {
+            const reader = response.body.getReader();
             try {
-                let totalBytes = 0;
-                let isFirstChunk = true;
-
-                const stream = direct2bivectorSwanStream({
-                    modelUrl: shardUrl,
-                    chunkSize: 16 * 1024 * 1024 // 16 MB BYOB Bafer
-                });
-
-                for await (const { chunk } of stream) {
-                    totalBytes += chunk.byteLength;
-                    if (isFirstChunk) {
-                        parseSwanHeader(chunk);
-                        isFirstChunk = false;
-                    }
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    if (value) yield value;
                 }
-
-                if (totalBytes < 10 * 1024 * 1024) {
-                    throw new Error(`Nekompletan fajl (${totalBytes} Bytova).`);
-                }
-
-                processedShards.add(fileName);
-                await saveCheckpoint();
-                console.log(`✓ Šard ${fileName} uspešno kompletiran! (${(totalBytes / (1024 * 1024)).toFixed(2)} MB)\n`);
-                shardSuccess = true;
-                break;
-            } catch (err) {
-                console.error(`⚠️ Greška pri strimovanju ${fileName} (Pokušaj ${attempt}): ${err.message}`);
-                if (attempt < MAX_RETRIES) {
-                    await new Promise(res => setTimeout(res, attempt * 2000));
-                }
+            } finally {
+                reader.releaseLock();
             }
+        })();
+    } else {
+        const file = await Deno.open(source, { read: true });
+        const fileInfo = await file.stat();
+        if (!fileInfo.isFile) {
+            file.close();
+            throw new Error(`[SWAN FILE ERROR] Nije običan fajl: ${source}`);
         }
-
-        if (!shardSuccess) {
-            allSuccess = false;
-            console.error(`❌ Šard ${fileName} nije uspeo nakon ${MAX_RETRIES} pokušaja. Zaustavljam izvršavanje.`);
-            break;
-        }
+        chunks = (async function* () {
+            const buffer = new Uint8Array(16 * 1024 * 1024);
+            try {
+                while (true) {
+                    const count = await file.read(buffer);
+                    if (count === null || count === 0) break;
+                    yield buffer.slice(0, count);
+                }
+            } finally {
+                file.close();
+            }
+        })();
     }
 
-    if (allSuccess) {
-        console.log("====================================================");
-        console.log("✓ SVIH 18 .SWAN ŠARDOVA SU USPEŠNO STRIMOVANI I VERIFIKOVANI!");
-        console.log("====================================================\n");
+    let header = null;
+    for await (const chunk of chunks) {
+        if (header === null) {
+            parseSwanHeader(chunk);
+            const view = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+            header = {
+                magic: "SWAN",
+                version: view.getUint32(4, true),
+                vocabSize: view.getUint32(8, true),
+                hiddenDim: view.getUint32(12, true),
+                numPlanes: view.getUint32(16, true),
+                subDim: view.getUint32(20, true),
+                quantBits: view.getUint32(24, true),
+                scale: view.getFloat32(28, true),
+                dataOffset: 64,
+            };
+        }
+        totalBytes += chunk.byteLength;
     }
+
+    if (!header) {
+        throw new Error("[SWAN ERROR] Fajl je prazan.");
+    }
+    if (totalBytes < 64) {
+        throw new Error(`[SWAN ERROR] Nekompletan fajl (${totalBytes} bajtova).`);
+    }
+
+    await Deno.writeTextFile(CHECKPOINT_FILE, JSON.stringify([source]))
+        .catch(() => undefined);
+
+    console.log(`✓ SWAN verifikovan: ${source} (${(totalBytes / (1024 * 1024)).toFixed(2)} MB)`);
+    return { source, header, totalBytes };
 }
 
 if (import.meta.main) {
-    const targetUrl = Deno.args[0] || Deno.env.get("SWAN_WEIGHTS_URL");
-    if (!targetUrl) {
-        console.error("Upotreba: deno run --allow-net --allow-read --allow-write stream_all_shards.mjs <BASE_URL>");
+    const target = Deno.args[0] || Deno.env.get("SWAN_WEIGHTS_URL") || Deno.env.get("SWAN_WEIGHTS_FILE");
+    if (!target) {
+        console.error("Upotreba: deno run --allow-net --allow-read --allow-write stream_all_shards.mjs <FILE_OR_URL>");
         Deno.exit(1);
     }
-    await streamAllSwanShards(targetUrl);
+    await streamAllSwanShards(target);
 }
