@@ -6,7 +6,7 @@ on:
       hf_model:
         description: 'HuggingFace model id'
         required: true
-        default: 'Qwen/Qwen2.5-1.5B'
+        default: 'Qwen/Qwen3.8-27B'
       make_demo_swan:
         description: 'Also generate a compact demo .swan for GitHub Pages'
         type: boolean
@@ -104,9 +104,10 @@ jobs:
             python - <<'PY' || true
           from huggingface_hub import hf_hub_download
           import os
-          model = os.environ.get("MODEL_ID", "Qwen/Qwen2.5-1.5B")
-          token = os.environ.get("HF_TOKEN")
+          model = os.environ.get("MODEL_ID") or "Qwen/Qwen3.8-27B"
+          token = os.environ.get("HF_TOKEN") or None
           try:
+              # Do not send an Authorization header when HF_TOKEN is unset.
               path = hf_hub_download(repo_id=model, filename="config.json", token=token)
               print("config downloaded:", path)
           except Exception as e:
