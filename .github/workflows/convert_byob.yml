@@ -1,0 +1,67 @@
+name: SWAN BYOB Streaming Conversion
+
+on:
+  workflow_dispatch:
+    inputs:
+      model_id:
+        description: 'HF Model ID'
+        required: true
+        default: 'Qwen/Qwen2.5-1.5B-Instruct'
+      lossless_mode:
+        description: 'Kahan residual lossless mode'
+        required: true
+        default: 'true'
+      swan_tag:
+        description: 'Release tag'
+        required: true
+        default: 'v1.0.0-swan-byob-1.5b'
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          df -h
+
+      - name: BYOB convert (Range-only, <48 MB RAM)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          mkdir -p out
+          deno run -A --v8-flags=--max-old-space-size=48 \
+            swan_byob_converter.mjs \
+            --repo "${{ inputs.model_id }}" \
+            --out "./out/model.swan" \
+            --lossless "${{ inputs.lossless_mode }}"
+
+      - name: Verify magic + size
+        run: |
+          f=./out/model.swan
+          test -f "$f" || { echo "missing"; exit 1; }
+          size=$(stat -c%s "$f")
+          echo "size=$size"
+          test "$size" -gt 1000000 || { echo "too small"; exit 1; }
+          magic=$(head -c 4 "$f" | xxd -p)
+          test "$magic" = "5357414e" -o "$magic" = "4e415753" || {
+            echo "bad magic $magic"; exit 1;
+          }
+          echo "OK magic+size"
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.swan_tag }}
+          name: SWAN BYOB ${{ inputs.swan_tag }}
+          files: ./out/model.swan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
