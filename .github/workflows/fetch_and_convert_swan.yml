@@ -1,12 +1,16 @@
-name: Fetch Qwen3.8-27B & Convert to SWAN Format
+name: Fetch Qwen & Convert to SWAN Format
 
 on:
   workflow_dispatch:
     inputs:
       hf_repo_id:
-        description: 'Hugging Face Repository ID (e.g. Qwen/Qwen2.5-27B-Instruct)'
+        description: 'Hugging Face Repository ID'
         required: true
-        default: 'Qwen/Qwen3.8-27B-Instruct'
+        default: 'Qwen/Qwen3.8-27B'
+      total_shards:
+        description: 'Number of safetensors shards (1 for single-file models like 1.5B)'
+        required: true
+        default: '18'
       swan_version_tag:
         description: 'Release Tag (e.g. v1.0.0-swan-27b)'
         required: true
@@ -31,15 +35,18 @@ on:
 
   push:
     tags:
-      - 'v*.*.*-swan-27b'
+      - 'v*.*.*-swan-*'
 
 jobs:
   fetch-convert-release:
-    name: Fetch Qwen3.8-27B, Convert to .SWAN & Publish
+    name: Fetch model, Convert to .SWAN & Publish
     runs-on: ubuntu-latest
 
     permissions:
       contents: write
+
+    # Larger runner free disk is still limited; for full 27B expect ~55 GB raw.
+    # Prefer self-hosted or HF Spaces / local for full 27B. 1.5B / 7B fit fine.
 
     steps:
       - name: 1. Checkout Repository
@@ -54,65 +61,96 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
 
       - name: 4. Install Conversion Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          else
+            pip install torch safetensors huggingface_hub numpy tqdm python-dotenv
+          fi
 
-      - name: 5. Fetch Qwen3.8-27B Shards using Deno BYOB Streamer
+      - name: 5. Free disk space (aggressive)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: 6. Fetch Model Shards (Deno BYOB → ./raw_weights)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          REPO_ID: ${{ inputs.hf_repo_id || 'Qwen/Qwen2.5-27B-Instruct' }}
+          REPO_ID: ${{ inputs.hf_repo_id || 'Qwen/Qwen3.8-27B' }}
+          TOTAL_SHARDS: ${{ inputs.total_shards || '18' }}
+          OUT_DIR: ./raw_weights
         run: |
-          echo '[SWAN ACTIONS] Fetching shards using fetch_qwen38_27b.mjs...'
+          echo "[SWAN ACTIONS] Fetching shards using fetch_qwen38_27b.mjs..."
+          echo "  REPO_ID=$REPO_ID  TOTAL_SHARDS=$TOTAL_SHARDS  OUT_DIR=$OUT_DIR"
           mkdir -p ./raw_weights
           deno run -A fetch_qwen38_27b.mjs
+          echo "[SWAN ACTIONS] Files in raw_weights:"
+          ls -lh ./raw_weights/ || true
+          du -sh ./raw_weights/
 
-      - name: 6. Convert Shards to .swan Binary Format
+      - name: 7. Convert Shards to .swan Binary Format
         run: |
-          echo '[SWAN ACTIONS] Converting .safetensors shards to .swan format...'
+          echo "[SWAN ACTIONS] Converting .safetensors → .swan ..."
           mkdir -p ./out_swan
 
           python convert_to_swan.py \
             --input_dir ./raw_weights \
-            --output_file ./out_swan/qwen3.8_27b_bivector.swan \
+            --output_file ./out_swan/qwen_bivector.swan \
             --quant_bits ${{ inputs.quant_bits || '4' }} \
             --bivector_planes ${{ inputs.bivector_planes || '64' }}
 
-      - name: 7. Verify .swan Binary File Integrity
+          ls -lh ./out_swan/
+
+      - name: 8. Verify .swan Binary Integrity
         run: |
-          SWAN_FILE='./out_swan/qwen3.8_27b_bivector.swan'
+          SWAN_FILE="./out_swan/qwen_bivector.swan"
 
           if [ ! -f "$SWAN_FILE" ]; then
-            echo '::error::[SWAN ACTIONS ERROR] Output file $SWAN_FILE does not exist! Conversion failed.'
+            echo "::error::[SWAN] Output file $SWAN_FILE missing — conversion failed."
             exit 1
           fi
 
           FILE_SIZE=$(stat -c%s "$SWAN_FILE")
-          MIN_SIZE=104857600
+          # Header alone is ~20 bytes; real models must be >> 1 MB
+          MIN_SIZE=1048576
 
-          echo '[SWAN ACTIONS] Converted .swan file size: $FILE_SIZE bytes'
+          echo "[SWAN ACTIONS] Converted .swan size: $FILE_SIZE bytes ($(( FILE_SIZE / 1024 / 1024 )) MB)"
 
           if [ "$FILE_SIZE" -lt "$MIN_SIZE" ]; then
-            echo '::error::[SWAN ACTIONS ERROR] Converted file is truncated or empty ($FILE_SIZE bytes)! Aborting release.'
+            echo "::error::[SWAN] File too small ($FILE_SIZE bytes) — likely empty/stub. Aborting."
             exit 1
           fi
 
-          echo '[SWAN ACTIONS] Binary integrity verified successfully.'
+          # Quick magic check
+          MAGIC=$(head -c 4 "$SWAN_FILE" | xxd -p)
+          if [ "$MAGIC" != "5357414e" ]; then  # "SWAN"
+            echo "::error::[SWAN] Bad magic: expected SWAN, got $MAGIC"
+            exit 1
+          fi
 
-      - name: 8. Publish Release to GitHub Releases
+          echo "[SWAN ACTIONS] Binary integrity verified (magic + size)."
+
+      - name: 9. Publish Release to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.swan_version_tag || github.ref_name }}
-          name: SWAN Qwen3.8-27B Weights (${{ inputs.swan_version_tag || github.ref_name }})
+          name: SWAN Weights (${{ inputs.swan_version_tag || github.ref_name }})
           draft: false
           prerelease: false
-          files: ./out_swan/qwen3.8_27b_bivector.swan
+          files: ./out_swan/qwen_bivector.swan
+          body: |
+            SWAN 4-bit bivector weights
+            - Source: ${{ inputs.hf_repo_id || 'Qwen/Qwen3.8-27B' }}
+            - Quant: ${{ inputs.quant_bits || '4' }}-bit
+            - Planes: ${{ inputs.bivector_planes || '64' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 9. (Optional) Upload Converted .swan File to Hugging Face Hub
+      - name: 10. (Optional) Upload to Hugging Face Hub
         if: ${{ inputs.upload_to_hf == true && inputs.target_hf_repo != '' }}
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -120,17 +158,15 @@ jobs:
           python -c "
           import os
           from huggingface_hub import HfApi
-
           api = HfApi()
-          target_repo = '${{ inputs.target_hf_repo }}'
-          file_path = './out_swan/qwen3.8_27b_bivector.swan'
-
-          print(f'[SWAN ACTIONS] Uploading {file_path} to HF Repo: {target_repo}...')
+          target = '${{ inputs.target_hf_repo }}'
+          path = './out_swan/qwen_bivector.swan'
+          print(f'[SWAN] Uploading {path} → {target}')
           api.upload_file(
-              path_or_fileobj=file_path,
-              path_in_repo='qwen3.8_27b_bivector.swan',
-              repo_id=target_repo,
+              path_or_fileobj=path,
+              path_in_repo='qwen_bivector.swan',
+              repo_id=target,
               token=os.environ['HF_TOKEN']
           )
-          print('[SWAN ACTIONS] Successfully uploaded to Hugging Face Hub!')
+          print('[SWAN] Upload complete')
           "
